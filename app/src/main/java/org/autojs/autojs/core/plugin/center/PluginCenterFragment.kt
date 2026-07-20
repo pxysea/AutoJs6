@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.net.toUri
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
@@ -612,12 +613,40 @@ class PluginCenterFragment : Fragment(R.layout.fragment_plugin_center) {
     }
 
     override fun onDestroyView() {
-        super.onDestroyView()
         emptyHintJob?.cancel()
         emptyHintJob = null
         pkgChangeRefreshJob?.cancel()
         pkgChangeRefreshJob = null
+        binding.pluginCenterRecyclerView.apply {
+            // 清除Adapter
+            adapter = null
+            // 清除所有ItemDecoration
+            while (itemDecorationCount > 0) {
+                removeItemDecorationAt(0)
+            }
+            // 清除LayoutManager
+            layoutManager = null
+            // 清除动画
+            clearAnimation()
+            // 停止所有动画
+            animate().cancel()
+            // 移除所有子View
+            removeAllViews()
+        }
+
+        // 4. 清除SwipeRefreshLayout的监听器
+        binding.pluginCenterSwipeRefresh.apply {
+            setOnRefreshListener(null)
+            clearAnimation()
+            animate().cancel()
+        }
+        try {
+            (binding.root.parent as? ViewGroup)?.removeView(binding.root)
+        } catch (e: Exception) {
+            // 忽略移除异常
+        }
         _binding = null
+        super.onDestroyView()
     }
 
     // Sort strategy for rendering list.
