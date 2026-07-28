@@ -3,6 +3,7 @@ package org.autojs.autojs.ui.floating.layoutinspector
 import android.content.Context
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import org.autojs.autojs.core.accessibility.Capture
 import org.autojs.autojs.core.accessibility.NodeInfo
 import org.autojs.autojs.ui.enhancedfloaty.FloatyService
@@ -80,4 +81,27 @@ open class LayoutBoundsFloatyWindow @JvmOverloads constructor(
         excludeAllBoundsSameNode(mLayoutBoundsView)
     }
 
+    override fun onServiceDestroy(service: FloatyService?) {
+        mLayoutBoundsView.setOnNodeInfoSelectListener(null)
+        super.onServiceDestroy(service)
+    }
+
+    override fun close() {
+
+        if (::mLayoutBoundsView.isInitialized) {
+            mLayoutBoundsView.setOnNodeInfoSelectListener(null)
+            mLayoutBoundsView.setRootNode(null)
+            mLayoutBoundsView.setSelectedNode(null)
+        }
+
+        super.close()
+
+        FloatyService.removeWindow(this)
+    }
+
+    override fun onCleanup() {
+        super.onCleanup()
+        mLayoutBoundsView?.cleanup()
+        // mLayoutBoundsView = null
+    }
 }

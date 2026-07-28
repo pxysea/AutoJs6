@@ -218,4 +218,26 @@ class NodeInfoView : RecyclerView {
 
     }
 
+    /**
+     * 清理资源，防止内存泄漏
+     */
+    fun cleanup() {
+        // 清理所有子 View
+        removeAllViews()
+
+        // 清理可能持有的数据
+        // 例如：mNodeInfo = null
+
+        // 清理监听器
+        setOnClickListener(null)
+        setOnLongClickListener(null)
+
+        // 取消动画
+        clearAnimation()
+        animate().cancel()
+
+        // 清理绘制缓存
+        destroyDrawingCache()
+    }
+
 }
