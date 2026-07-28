@@ -172,4 +172,31 @@ open class LayoutBoundsView : View {
         }
     }
 
+    override fun onDetachedFromWindow() {
+
+        mOnNodeInfoSelectListener = null
+
+        mRootNode = null
+        mTouchedNode = null
+        mTouchedNodeBounds = null
+        mBoundsInScreen = null
+        super.onDetachedFromWindow()
+    }
+
+    fun cleanup() {
+        // 清除所有绘制缓存
+        destroyDrawingCache()
+
+        // 清理可能持有的数据
+        // 例如：mBoundsMap?.clear()
+
+        // 取消动画
+        clearAnimation()
+        animate().cancel()
+
+        // 清理监听器
+        setOnClickListener(null)
+        setOnLongClickListener(null)
+    }
+
 }

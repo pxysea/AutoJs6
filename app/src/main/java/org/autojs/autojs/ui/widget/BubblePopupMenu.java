@@ -190,4 +190,19 @@ public class BubblePopupMenu extends PopupWindow {
 
     }
 
+    @Override
+    public void dismiss() {
+        mOnItemClickListener = null;
+
+        if (mRecyclerView != null) {
+            mRecyclerView.setAdapter(null);
+            mRecyclerView.clearOnScrollListeners();
+        }
+
+        setContentView(null);
+
+
+        super.dismiss();
+    }
+
 }

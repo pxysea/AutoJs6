@@ -7,10 +7,13 @@ import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import org.autojs.autojs.permission.PostNotificationsPermission
 import org.autojs.autojs.util.IntentUtils.startSafely
 import org.autojs.autojs.util.RomUtils
+import org.autojs.autojs.util.doOnDestroyOnce
 import java.util.WeakHashMap
 
 class Permissions(private val context: Context) {
@@ -63,38 +66,53 @@ class Permissions(private val context: Context) {
         /**
          * Cache activity result launchers per activity instance.
          * zh-CN: 按 Activity 实例缓存 ActivityResultLauncher, 避免在 RESUMED 时重复 register 导致崩溃.
+         *
+         * NOTE: WeakHashMap 的 key 弱引用在此处并不能真正防止泄漏——
+         * value (launcher) 通过 ActivityResultRegistry 反向强引用了 key (activity),
+         * 形成闭环强引用, 导致 entry 实际上永远不会被回收。
+         * 因此必须在 [registerRequestMultiplePermissionsLauncher] 中显式监听
+         * Activity 的 onDestroy 并手动 remove, 不能依赖 WeakHashMap 自动清理。
          */
         private val requestMultiplePermissionsLauncherCache =
             WeakHashMap<FragmentActivity, ActivityResultLauncher<Array<String>>>()
 
-        /**
-         * Register the launcher early (e.g. in Activity.onCreate()).
-         * zh-CN: 请尽早注册 (例如在 Activity.onCreate() 内), 否则在 STARTED/RESUMED 状态 register 会触发 IllegalStateException.
-         */
         @JvmStatic
         fun registerRequestMultiplePermissionsLauncher(activity: FragmentActivity): ActivityResultLauncher<Array<String>> {
             getRegisteredRequestMultiplePermissionsLauncher(activity)?.let { return it }
-            return activity.registerForActivityResult(RequestMultiplePermissions()) { resultMap ->
+
+            val launcher = activity.registerForActivityResult(RequestMultiplePermissions()) { resultMap ->
                 for ((key: String, isGranted: Boolean) in resultMap) {
                     Log.d(TAG, "$key: $isGranted")
                     when (key) {
                         Manifest.permission.POST_NOTIFICATIONS -> {
-                            // Deliver one-shot callback.
-                            // zh-CN: 触发一次性回调 (如果存在), 然后移除, 避免重复触发和泄漏.
                             PostNotificationsPermission.postNotificationsResultCallbackCache.remove(activity)?.invoke(isGranted)
                             break
                         }
                     }
                 }
-            }.also { launcher ->
-                requestMultiplePermissionsLauncherCache[activity] = launcher
             }
+
+            requestMultiplePermissionsLauncherCache[activity] = launcher
+
+            // // Explicitly release the cache entry once the activity is destroyed.
+            // // zh-CN: Activity 销毁后立刻手动清理缓存, 切断 launcher → registry → activity
+            // // 的强引用闭环, 否则每次 Activity 重建都会残留一份且永不释放, 最终导致 OOM.
+            // activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            //     override fun onDestroy(owner: LifecycleOwner) {
+            //         requestMultiplePermissionsLauncherCache.remove(activity)
+            //         PostNotificationsPermission.postNotificationsResultCallbackCache.remove(activity)
+            //         owner.lifecycle.removeObserver(this)
+            //     }
+            // })
+
+            activity.doOnDestroyOnce {
+                requestMultiplePermissionsLauncherCache.remove(activity)
+                PostNotificationsPermission.postNotificationsResultCallbackCache.remove(activity)
+            }
+
+            return launcher
         }
 
-        /**
-         * Get a previously registered launcher.
-         * zh-CN: 获取已注册的 launcher; 若未注册则返回 null.
-         */
         @JvmStatic
         fun getRegisteredRequestMultiplePermissionsLauncher(activity: FragmentActivity): ActivityResultLauncher<Array<String>>? {
             return requestMultiplePermissionsLauncherCache[activity]
@@ -104,8 +122,6 @@ class Permissions(private val context: Context) {
         fun getRequestMultiplePermissionsLauncher(activity: FragmentActivity): ActivityResultLauncher<Array<String>> {
             getRegisteredRequestMultiplePermissionsLauncher(activity)?.let { return it }
 
-            // Fail fast with a clearer message when called too late.
-            // zh-CN: 如果调用时机过晚, 直接给出更明确的错误提示, 避免原始栈信息难以定位.
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 throw IllegalStateException(
                     "RequestMultiplePermissions launcher is not registered yet, and cannot be registered when state is " +
@@ -114,11 +130,8 @@ class Permissions(private val context: Context) {
                 )
             }
 
-            // Register now (only safe before STARTED).
-            // zh-CN: 仅在 STARTED 之前注册才是安全的.
             return registerRequestMultiplePermissionsLauncher(activity)
         }
-
     }
 
 }

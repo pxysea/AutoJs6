@@ -13,6 +13,7 @@ import org.autojs.autojs.ui.main.drawer.PermissionItemHelper
 import org.autojs.autojs.util.ContextUtils.findActivity
 import org.autojs.autojs.util.DialogUtils.widgetThemeColor
 import org.autojs.autojs.util.NotificationUtils
+import org.autojs.autojs.util.doOnDestroyOnce
 import org.autojs.autojs6.R
 import java.util.WeakHashMap
 
@@ -110,7 +111,10 @@ class PostNotificationsPermission(override val context: Context) : PermissionIte
                     d.dismiss()
                     onContinue()
                 }
-                .onNegative { d, _ -> d.dismiss() }
+                .onNegative { d, _ ->
+                    d.dismiss()
+                    postNotificationsResultCallbackCache.remove(activity)
+                }
                 .cancelable(true)
                 .autoDismiss(false)
                 .show()
@@ -153,6 +157,15 @@ class PostNotificationsPermission(override val context: Context) : PermissionIte
         @JvmStatic
         fun setPostNotificationsResultCallback(activity: FragmentActivity, callback: (Boolean) -> Unit) {
             postNotificationsResultCallbackCache[activity] = callback
+
+            // Fallback cleanup: guarantee removal even if the callback is never
+            // triggered (activity destroyed before the system dialog is resolved,
+            // rationale dialog cancelled, etc.).
+            // zh-CN: 兜底清理——即使回调因 Activity 提前销毁 / rationale 被取消等
+            // 原因从未被触发, 也能保证条目被移除, 避免静态缓存永久持有 Activity.
+            activity.doOnDestroyOnce {
+                postNotificationsResultCallbackCache.remove(activity)
+            }
         }
 
     }
