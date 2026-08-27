@@ -42,6 +42,10 @@ open class ResizableExpandableFloatyWindow(private var floaty: ResizableExpandab
     private var mExpandedViewX = 0
     private var mExpandedViewY = 0
 
+    // 新增：窗口关闭回调，供外部持有者 (如全局控制台) 在窗口真正关闭时
+    // 同步清空自己持有的引用，避免单例长期强引用一个已作废的窗口实例.
+    private var onWindowClosedListener: (() -> Unit)? = null
+
     override fun onCreateView(service: FloatyService): View {
         inflateWindowViews(service)
         val windowView = View.inflate(service, R.layout.ef_expandable_floaty_container, null).apply {
@@ -73,6 +77,10 @@ open class ResizableExpandableFloatyWindow(private var floaty: ResizableExpandab
         setInitialState()
         mViewAttachedTasks.forEach { it.invoke() }
         clearOnViewAttachedTask()
+    }
+
+    fun setOnWindowClosedListener(listener: (() -> Unit)?) {
+        onWindowClosedListener = listener
     }
 
     private fun initGesture() {
@@ -212,6 +220,16 @@ open class ResizableExpandableFloatyWindow(private var floaty: ResizableExpandab
                 else -> flags or FLAG_NOT_TOUCHABLE
             }
         })
+    }
+
+    // 如果基类 FloatyWindow 已有 close()/dismiss() 方法，在这里 override 并追加清理逻辑；
+    // 如果没有，需要在实际执行 windowManager.removeView(...) 的地方 (大概率在 FloatyWindow 基类) 补上.
+    override fun close() {
+        super.close()
+        onWindowClosedListener?.invoke()
+        onWindowClosedListener = null
+        // 主动断开对内部 View/手势对象的持有, 加速回收.
+        mViewAttachedTasks.clear()
     }
 
     companion object {

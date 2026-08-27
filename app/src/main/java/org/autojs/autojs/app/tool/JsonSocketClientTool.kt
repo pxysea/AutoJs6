@@ -87,6 +87,7 @@ class JsonSocketClientTool(context: Context) : AbstractJsonSocketTool(context) {
 
     override fun dispose() {
         stateDisposable?.dispose()
+        disposeConnection()
         dismissConnectionDialogSilently()
         dismissConnectingStatusDialogSilently()
         dismissConnectionFailedDialogSilently()
@@ -207,9 +208,11 @@ class JsonSocketClientTool(context: Context) : AbstractJsonSocketTool(context) {
         if (isContextInvalidForDialog()) return
 
         if (isAutoConnect) {
-            devPlugin
-                .connectToRemoteServer(context, prefill, true)
-                .subscribe(Observers.emptyConsumer(), Observers.emptyConsumer())
+            disposables.add(
+                devPlugin
+                    .connectToRemoteServer(context, prefill, true)
+                    .subscribe(Observers.emptyConsumer(), Observers.emptyConsumer())
+            )
             return
         }
         MaterialDialog.Builder(context)
@@ -422,20 +425,21 @@ class JsonSocketClientTool(context: Context) : AbstractJsonSocketTool(context) {
                     }
                 }
             }
-
-        devPlugin
-            .connectToRemoteServer(context, trimmedHost)
-            .observeOn(AndroidSchedulers.mainThread())
-            .subscribe(
-                { Pref.setServerAddress(trimmedHost) },
-                { e ->
-                    // Do not toast here; show failure dialog.
-                    // zh-CN: 不在这里 toast; 改为失败对话框.
-                    scheduleDismissConnectingDialogWithMinDuration(shownAt) {
-                        showConnectionFailedDialog(trimmedHost, e)
-                    }
-                },
-            )
+        disposables.add(
+            devPlugin
+                .connectToRemoteServer(context, trimmedHost)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { Pref.setServerAddress(trimmedHost) },
+                    { e ->
+                        // Do not toast here; show failure dialog.
+                        // zh-CN: 不在这里 toast; 改为失败对话框.
+                        scheduleDismissConnectingDialogWithMinDuration(shownAt) {
+                            showConnectionFailedDialog(trimmedHost, e)
+                        }
+                    },
+                )
+        )
     }
 
     /**
@@ -587,28 +591,29 @@ class JsonSocketClientTool(context: Context) : AbstractJsonSocketTool(context) {
         if (raw.any { it.isLetter() }.not() && raw.count { it == '.' } == 3) return
         if (raw.startsWith("[") && raw.contains("]")) return
         if (raw.count { it == ':' } >= 2) return
+        disposables.add(
+            Observable
+                .fromCallable {
+                    // Resolve domain to IP in background.
+                    // zh-CN: 在后台将域名解析为 IP.
+                    InetAddress.getByName(raw).hostAddress
+                }
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe({ ip ->
+                    val dialog = connectingStatusDialogRef?.get() ?: return@subscribe
+                    if (!dialog.isShowing) return@subscribe
 
-        Observable
-            .fromCallable {
-                // Resolve domain to IP in background.
-                // zh-CN: 在后台将域名解析为 IP.
-                InetAddress.getByName(raw).hostAddress
-            }
-            .subscribeOn(Schedulers.io())
-            .observeOn(AndroidSchedulers.mainThread())
-            .subscribe({ ip ->
-                val dialog = connectingStatusDialogRef?.get() ?: return@subscribe
-                if (!dialog.isShowing) return@subscribe
+                    val decorated = "$raw [$ip]"
+                    // Update status dialog content.
+                    // zh-CN: 更新状态对话框内容.
+                    dialog.setContent(context.getString(R.string.text_connecting_to_host, decorated))
 
-                val decorated = "$raw [$ip]"
-                // Update status dialog content.
-                // zh-CN: 更新状态对话框内容.
-                dialog.setContent(context.getString(R.string.text_connecting_to_host, decorated))
-
-                // Update drawer subtitle via subject.
-                // zh-CN: 通过 subject 更新抽屉子标题.
-                devPlugin.clientConnectionIpAddress.onNext("$decorated ...")
-            }, Observers.emptyConsumer())
+                    // Update drawer subtitle via subject.
+                    // zh-CN: 通过 subject 更新抽屉子标题.
+                    devPlugin.clientConnectionIpAddress.onNext("$decorated ...")
+                }, Observers.emptyConsumer())
+        )
     }
 
     companion object {

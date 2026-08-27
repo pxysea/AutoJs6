@@ -330,7 +330,7 @@ open class EditActivity : BaseActivity(), DelegateHost, PermissionRequestProxyAc
     }
 
     override fun onActionModeStarted(mode: ActionMode) {
-        Log.d(LOG_TAG, "onActionModeStarted: $mode")
+        // Log.d(LOG_TAG, "onActionModeStarted: $mode")
 
         val menu = mode.menu
         val item = menu[menu.size - 1]
@@ -478,11 +478,11 @@ open class EditActivity : BaseActivity(), DelegateHost, PermissionRequestProxyAc
         val text = mEditorView.editor.text
         when {
             text.length < 256 * 1024 -> {
-                Log.d(LOG_TAG, "saveDraftText, length: ${text.length}")
+                // Log.d(LOG_TAG, "saveDraftText, length: ${text.length}")
                 outState.putString("text", text)
             }
             else -> {
-                Log.d(LOG_TAG, "saveDraftFile, length: ${text.length}")
+                // Log.d(LOG_TAG, "saveDraftFile, length: ${text.length}")
 
                 // Use stable file key (real script path) to avoid accumulating tmp files.
                 // zh-CN: 使用稳定 key (脚本真实 path) 避免累计 tmp 文件.

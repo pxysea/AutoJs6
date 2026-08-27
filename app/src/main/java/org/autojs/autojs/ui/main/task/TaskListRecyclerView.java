@@ -206,7 +206,7 @@ public class TaskListRecyclerView extends ThemeColorRecyclerView {
                 notifyChildRemovedSafe(adapter, 1, i);
                 notifyParentChangedSafe(adapter, 1);
             } else {
-                Log.w(LOG_TAG, "data inconsistent on change: " + taskChange);
+                // Log.w(LOG_TAG, "data inconsistent on change: " + taskChange);
                 refresh();
             }
         } else if (taskChange.getAction() == ModelChange.UPDATE) {
@@ -277,14 +277,14 @@ public class TaskListRecyclerView extends ThemeColorRecyclerView {
         } catch (IndexOutOfBoundsException e) {
             // Self-heal on transient inconsistency to avoid crashes during frequent list mutations.
             // zh-CN: 在频繁列表变动导致的瞬时不一致场景下自愈, 避免崩溃.
-            Log.w(LOG_TAG, "notifyChildInsertedSafe: inconsistent state, fallback to refresh(). parentPosition="
-                           + parentPosition + ", childPosition=" + childPosition, e);
+            // Log.w(LOG_TAG, "notifyChildInsertedSafe: inconsistent state, fallback to refresh(). parentPosition="
+            //                + parentPosition + ", childPosition=" + childPosition, e);
             refresh();
         } catch (ConcurrentModificationException e) {
             // Self-heal when child list is modified during adapter iteration.
             // zh-CN: 当适配器迭代 child 列表期间发生修改时自愈.
-            Log.w(LOG_TAG, "notifyChildInsertedSafe: CME, fallback to refresh(). parentPosition="
-                           + parentPosition + ", childPosition=" + childPosition, e);
+            // Log.w(LOG_TAG, "notifyChildInsertedSafe: CME, fallback to refresh(). parentPosition="
+            //                + parentPosition + ", childPosition=" + childPosition, e);
             refresh();
         }
     }
@@ -320,14 +320,14 @@ public class TaskListRecyclerView extends ThemeColorRecyclerView {
         } catch (IndexOutOfBoundsException e) {
             // Self-heal on transient inconsistency to avoid crashes during frequent list mutations.
             // zh-CN: 在频繁列表变动导致的瞬时不一致场景下自愈, 避免崩溃.
-            Log.w(LOG_TAG, "notifyChildRemovedSafe: inconsistent state, fallback to refresh(). parentPosition="
-                           + parentPosition + ", childPosition=" + childPosition, e);
+            // Log.w(LOG_TAG, "notifyChildRemovedSafe: inconsistent state, fallback to refresh(). parentPosition="
+            //                + parentPosition + ", childPosition=" + childPosition, e);
             refresh();
         } catch (ConcurrentModificationException e) {
             // Self-heal when child list is modified during adapter iteration.
             // zh-CN: 当适配器迭代 child 列表期间发生修改时自愈.
-            Log.w(LOG_TAG, "notifyChildRemovedSafe: CME, fallback to refresh(). parentPosition="
-                           + parentPosition + ", childPosition=" + childPosition, e);
+            // Log.w(LOG_TAG, "notifyChildRemovedSafe: CME, fallback to refresh(). parentPosition="
+            //                + parentPosition + ", childPosition=" + childPosition, e);
             refresh();
         }
     }
@@ -363,14 +363,14 @@ public class TaskListRecyclerView extends ThemeColorRecyclerView {
         } catch (IndexOutOfBoundsException e) {
             // Self-heal on transient inconsistency to avoid crashes during frequent list mutations.
             // zh-CN: 在频繁列表变动导致的瞬时不一致场景下自愈, 避免崩溃.
-            Log.w(LOG_TAG, "notifyChildChangedSafe: inconsistent state, fallback to refresh(). parentPosition="
-                           + parentPosition + ", childPosition=" + childPosition, e);
+            // Log.w(LOG_TAG, "notifyChildChangedSafe: inconsistent state, fallback to refresh(). parentPosition="
+            //                + parentPosition + ", childPosition=" + childPosition, e);
             refresh();
         } catch (ConcurrentModificationException e) {
             // Self-heal when child list is modified during adapter iteration.
             // zh-CN: 当适配器迭代 child 列表期间发生修改时自愈.
-            Log.w(LOG_TAG, "notifyChildChangedSafe: CME, fallback to refresh(). parentPosition="
-                           + parentPosition + ", childPosition=" + childPosition, e);
+            // Log.w(LOG_TAG, "notifyChildChangedSafe: CME, fallback to refresh(). parentPosition="
+            //                + parentPosition + ", childPosition=" + childPosition, e);
             refresh();
         }
     }

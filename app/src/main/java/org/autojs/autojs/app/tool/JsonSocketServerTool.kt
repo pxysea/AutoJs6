@@ -17,19 +17,15 @@ class JsonSocketServerTool(context: Context) : AbstractJsonSocketTool(context) {
         }
 
     override fun connect() {
-        // Dispose any previous subscription first to avoid accumulating
-        // multiple live subscriptions across repeated connect() calls.
-        // zh-CN: 先释放上一次的订阅, 避免多次 connect() 调用后残留多个仍然存活的订阅.
-        connectionDisposable?.dispose()
-
-        connectionDisposable = devPlugin
-            .enableLocalServer()
-            .subscribe(Observers.emptyConsumer()) {
-                disconnect()
-                ViewUtils.showToast(context, it.message)
-                onConnectionException.accept(it)
-            }
-
+        disposables.add(
+            devPlugin
+                .enableLocalServer()
+                .subscribe(Observers.emptyConsumer()) {
+                    disconnect()
+                    ViewUtils.showToast(context, it.message)
+                    onConnectionException.accept(it)
+                }
+        )
         isNormallyClosed = false
     }
 

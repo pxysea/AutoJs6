@@ -107,7 +107,7 @@ public class DebugToolbarFragment extends ToolbarFragment<FragmentDebugToolbarBi
             mEditorView.exitDebugging();
         }
 
-        Log.d(LOG_TAG, "onViewCreated");
+        // Log.d(LOG_TAG, "onViewCreated");
 
         // @Caution by SuperMonster003 on May 13, 2023.
         //  ! Do not place these listeners into onCreateView method.
@@ -144,7 +144,7 @@ public class DebugToolbarFragment extends ToolbarFragment<FragmentDebugToolbarBi
         if (!mDebugger.isAttached()) {
             return;
         }
-        Log.d(LOG_TAG, "detachDebugger");
+        // Log.d(LOG_TAG, "detachDebugger");
         mDebugger.detach();
         if (mEditorView == null) {
             return;
@@ -186,13 +186,13 @@ public class DebugToolbarFragment extends ToolbarFragment<FragmentDebugToolbarBi
 
     @Override
     public void updateSourceText(Dim.SourceInfo sourceInfo) {
-        Log.d(LOG_TAG, "updateSourceText: url = " + sourceInfo.url());
+        // Log.d(LOG_TAG, "updateSourceText: url = " + sourceInfo.url());
         sourceInfo.removeAllBreakpoints();
         for (CodeEditor.Breakpoint breakpoint : mEditorView.editor.getBreakpoints().values()) {
             int line = breakpoint.line + 1;
             if (sourceInfo.breakableLine(line)) {
                 sourceInfo.breakpoint(line, breakpoint.enabled);
-                Log.d(LOG_TAG, "not breakable: " + line);
+                // Log.d(LOG_TAG, "not breakable: " + line);
             }
         }
     }
@@ -266,7 +266,7 @@ public class DebugToolbarFragment extends ToolbarFragment<FragmentDebugToolbarBi
             return;
         }
         String variable = findVariableOnCursor(line, ch);
-        Log.d(LOG_TAG, "onCursorChange: variable = " + variable + ", ch = " + ch + ", line = " + line);
+        // Log.d(LOG_TAG, "onCursorChange: variable = " + variable + ", ch = " + ch + ", line = " + line);
         try {
             String value = eval(variable);
             mEditorView.debugBar.updateCurrentVariable(variable, value);

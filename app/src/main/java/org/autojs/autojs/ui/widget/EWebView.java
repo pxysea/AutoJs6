@@ -38,6 +38,7 @@ public class EWebView extends FrameLayout implements SwipeRefreshLayout.OnRefres
     private NestedWebView mWebView;
     private ProgressBar mProgressBar;
     private SwipeRefreshLayout mSwipeRefreshLayout;
+    private boolean mWebViewAvailable = true;   // 新增标记
 
     public EWebView(Context context) {
         super(context);
@@ -54,15 +55,32 @@ public class EWebView extends FrameLayout implements SwipeRefreshLayout.OnRefres
     }
 
     private void init() {
-        inflate(getContext(), R.layout.ewebview, this);
+        try {
+            inflate(getContext(), R.layout.ewebview, this);
+            mWebView = findViewById(R.id.web_view);
+            setUpWebView();
 
-        mWebView = findViewById(R.id.web_view);
-        setUpWebView();
+            mSwipeRefreshLayout = findViewById(R.id.swipe_refresh_layout);
+            mSwipeRefreshLayout.setOnRefreshListener(this);
 
-        mSwipeRefreshLayout = findViewById(R.id.swipe_refresh_layout);
-        mSwipeRefreshLayout.setOnRefreshListener(this);
+            mProgressBar = findViewById(R.id.progress_bar);
+        } catch (Throwable e) {
+            // WebView Provider 缺失或不兼容时,不让异常继续往上抛导致整个 Fragment/Activity 崩溃
+            mWebViewAvailable = false;
+            android.util.Log.e("EWebView", "Failed to initialize WebView", e);
+            showWebViewUnavailableFallback();
+        }
+    }
 
-        mProgressBar = findViewById(R.id.progress_bar);
+    private void showWebViewUnavailableFallback() {
+        removeAllViews();
+        android.widget.TextView tip = new android.widget.TextView(getContext());
+        tip.setText("当前设备未安装可用的 WebView 组件,无法显示网页内容");
+        tip.setGravity(android.view.Gravity.CENTER);
+        tip.setPadding(32, 32, 32, 32);
+        addView(tip, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
     }
 
     private void setUpWebView() {
@@ -83,12 +101,18 @@ public class EWebView extends FrameLayout implements SwipeRefreshLayout.OnRefres
     }
 
     public void evalJavaScript(String script) {
-        mWebView.evaluateJavascript(script, null);
+        if (mWebView != null) {
+            mWebView.evaluateJavascript(script, null);
+        }
     }
 
     @SuppressLint("CheckResult")
     @Override
     public void onRefresh() {
+        if (mWebView == null) {
+            mSwipeRefreshLayout.setRefreshing(false);
+            return;
+        }
         mWebView.reload();
         Observable.timer(2, TimeUnit.SECONDS)
                 .observeOn(AndroidSchedulers.mainThread())

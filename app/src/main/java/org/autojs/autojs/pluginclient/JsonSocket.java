@@ -231,7 +231,7 @@ abstract public class JsonSocket extends Socket {
 
     private void writeMessage(JsonElement element) {
         String json = element.toString();
-        Log.d(TAG, "writeMessage: length = " + json.length() + ", json = " + element);
+        // Log.d(TAG, "writeMessage: length = " + json.length() + ", json = " + element);
         try {
             writeMessageWithType(getSocket(), json, Type.JSON);
         } catch (IOException e) {

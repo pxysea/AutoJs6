@@ -37,7 +37,7 @@ public class GlobalConsole extends ConsoleImpl {
         String log = String.format(Locale.getDefault(), "%s/%s: %s",
                 mDateFormat.format(new Date()), getLevelChar(level), charSequence);
         LOGGER.log(toLog4jLevel(level), log);
-        d(TAG, log);
+        // d(TAG, log);
         super.println(level, log);
         return log;
     }

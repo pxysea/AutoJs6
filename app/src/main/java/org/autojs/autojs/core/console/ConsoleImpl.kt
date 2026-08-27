@@ -154,7 +154,15 @@ open class ConsoleImpl(val uiHandler: UiHandler) : AbstractConsole() {
 
     override fun println(level: Int, charSequence: CharSequence): String? {
         val logEntry = LogEntry(mIdCounter.getAndIncrement(), level, charSequence)
-        synchronized(logEntries) { logEntries.add(logEntry) }
+        synchronized(logEntries) {
+            logEntries.add(logEntry)
+            // Evict oldest entries once exceeding the cap, to bound memory usage
+            // for long-running scripts that log heavily.
+            // zh-CN: 超过上限后淘汰最旧的日志, 避免长时间运行/高频打印的脚本无限占用内存.
+            while (logEntries.size > MAX_LOG_ENTRIES) {
+                logEntries.removeAt(0)
+            }
+        }
         mLogListeners.forEach { it.get()?.onNewLog(logEntry) }
         return null
     }
@@ -1087,6 +1095,7 @@ open class ConsoleImpl(val uiHandler: UiHandler) : AbstractConsole() {
         const val DEFAULT_GRAVITY = Gravity.NO_GRAVITY
         const val DEFAULT_EXIT_ON_CLOSE_TIMEOUT = 5000L
         const val DEFAULT_EXIT_ON_CLOSE = true
+        const val MAX_LOG_ENTRIES = 2000 // 可按实际 UI 展示需求调整
 
         val DEFAULT_TITLE_BAR_BG_COLOR_RES = R.color.floating_console_title_bar_bg
         val DEFAULT_CONTENT_BG_COLOR_RES = R.color.floating_console_content_bg
