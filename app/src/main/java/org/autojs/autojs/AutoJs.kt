@@ -180,7 +180,7 @@ open class AutoJs(appContext: Application) : AbstractAutoJs(appContext) {
         @Synchronized
         @JvmStatic
         fun initInstance(application: Application) {
-            Log.d(TAG, "AutoJs isInitialized: $isInitialized")
+            // Log.d(TAG, "AutoJs isInitialized: $isInitialized")
             if (!isInitialized) {
                 instance = when (isInrt) {
                     true -> AutoJsInrt(application)

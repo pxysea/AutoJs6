@@ -379,23 +379,148 @@ object RhinoUtils {
     }
 
     @JvmStatic
-    fun encodeURI(scriptRuntime: ScriptRuntime, str: String): String =
-        Context.toString(callGlobalFunction(scriptRuntime, "encodeURI", arrayOf(str)))
+    fun encodeURI(scriptRuntime: ScriptRuntime, str: String): String = encodeURINative(str)
+
+    // @Fix by Claude, following an OOM report on Numberx.parseFloat that shared
+    // the exact same problematic pattern (RhinoUtils.callGlobalFunction: scope
+    // property lookup by name -> acquire/enter a Rhino Context -> invoke the JS
+    // built-in via Rhino's call machinery, on every single invocation). This
+    // function is called in a loop for every key of a query object in
+    // App.kt#parse() (used by app.startActivity/app.intent/app.openUrl), so a
+    // single script call with a multi-key query object already triggers several
+    // of these expensive round trips without the script itself looping.
+    // Re-implemented natively per the ECMA-262 encodeURI spec (unescaped set:
+    // A-Z a-z 0-9 - _ . ! ~ * ' ( ) ; / ? : @ & = + $ , #), iterating by Unicode
+    // code point (not UTF-16 char) so surrogate pairs (e.g. emoji) are encoded
+    // correctly as whole code points.
+    // zh-CN: 修复，源于一份 Numberx.parseFloat 的 OOM 报告，那次问题的根因是
+    // 同一种模式（RhinoUtils.callGlobalFunction：按名字在作用域查找 -> 获取/
+    // 进入一次 Rhino Context -> 通过 Rhino 调用机制反向调用 JS 内置函数），
+    // 每次调用都要走一遍。这个函数在 App.kt 的 parse()（供 app.startActivity/
+    // app.intent/app.openUrl 使用）里，对 query 对象的每一个 key 都会调用一次，
+    // 也就是说脚本自己不需要写循环，一次调用带多参数的 query 对象就已经触发
+    // 多次这种开销高的往返。这里改成按 ECMA-262 encodeURI 规范原生实现（不转义
+    // 字符集：A-Z a-z 0-9 - _ . ! ~ * ' ( ) ; / ? : @ & = + $ , #），按 Unicode
+    // 码位（而不是 UTF-16 字符单元）遍历，保证代理对（如 emoji）能被正确整体编码。
+    private val ENCODE_URI_UNESCAPED_CHARS: Set<Char> = (
+            ('A'..'Z') + ('a'..'z') + ('0'..'9') +
+                    listOf('-', '_', '.', '!', '~', '*', '\'', '(', ')', ';', '/', '?', ':', '@', '&', '=', '+', '$', ',', '#')
+            ).toSet()
 
     @JvmStatic
-    fun parseInt(scriptRuntime: ScriptRuntime, str: String?): Double =
-        Context.toNumber(callGlobalFunction(scriptRuntime, "parseInt", arrayOf(str)))
+    fun encodeURINative(str: String): String {
+        val sb = StringBuilder(str.length)
+        var i = 0
+        while (i < str.length) {
+            val codePoint = str.codePointAt(i)
+            val charCount = Character.charCount(codePoint)
+            if (codePoint < 128 && codePoint.toChar() in ENCODE_URI_UNESCAPED_CHARS) {
+                sb.append(codePoint.toChar())
+            } else {
+                val chunk = str.substring(i, i + charCount)
+                for (byte in chunk.toByteArray(Charsets.UTF_8)) {
+                    sb.append('%').append("%02X".format(byte.toInt() and 0xFF))
+                }
+            }
+            i += charCount
+        }
+        return sb.toString()
+    }
+
+    // @Fix by Claude, same pattern/reason as encodeURI above — this was the
+    // only remaining caller of the risky callGlobalFunction round trip
+    // (via Numberx.kt's parseFloatRhinoRuntime, radix branch).
+    // zh-CN: 修复，原因和上面的 encodeURI 完全一样——这是最后一处仍然走
+    // callGlobalFunction 这条风险路径的调用（来自 Numberx.kt 的
+    // parseFloatRhinoRuntime，radix 分支）。
+    @JvmStatic
+    fun parseInt(scriptRuntime: ScriptRuntime, str: String?): Double = parseIntPrefix(str ?: return Double.NaN, radix = 0)
 
     @JvmStatic
-    fun parseInt(scriptRuntime: ScriptRuntime, str: String?, radix: Number): Double =
-        Context.toNumber(callGlobalFunction(scriptRuntime, "parseInt", arrayOf(str, radix.toDouble())))
+    fun parseInt(scriptRuntime: ScriptRuntime, str: String?, radix: Number): Double = parseIntPrefix(str ?: return Double.NaN, radix = radix.toInt())
 
+    /**
+     * Native, allocation-light re-implementation of ECMAScript `parseInt`:
+     * skip leading whitespace, optional sign, optional "0x"/"0X" prefix
+     * (when radix is 16 or 0/auto), then parse the longest run of digits
+     * valid for the resolved radix as a leading PREFIX (ignoring any
+     * trailing invalid characters), returning NaN when no valid digit is
+     * found or when radix is out of the 2..36 range.
+     * zh-CN: 原生实现的 ECMAScript `parseInt`（低分配开销）：跳过前导
+     * 空白、可选符号、radix 为 16 或 0（自动判断）时可选的 "0x"/"0X"
+     * 前缀，然后按最终确定的进制解析最长的合法数字前缀（忽略后面多余的
+     * 非法字符），解析不到合法数字、或者 radix 不在 2..36 范围内时
+     * 返回 NaN。
+     */
     @JvmStatic
-    fun parseFloat(scriptRuntime: ScriptRuntime, str: String?): Double =
-        Context.toNumber(callGlobalFunction(scriptRuntime, "parseFloat", arrayOf(str)))
+    fun parseIntPrefix(string: String, radix: Int): Double {
+        var i = 0
+        val n = string.length
+        while (i < n && string[i].isWhitespace()) i++
 
-    private fun callGlobalFunction(scriptRuntime: ScriptRuntime, name: String, paramsToFunction: Array<Any?>) =
-        callFunction(scriptRuntime, scriptRuntime.topLevelScope, name, paramsToFunction)
+        var negative = false
+        if (i < n && (string[i] == '+' || string[i] == '-')) {
+            negative = string[i] == '-'
+            i++
+        }
+
+        var effectiveRadix = radix
+        if ((effectiveRadix == 16 || effectiveRadix == 0) &&
+            i + 1 < n && string[i] == '0' && (string[i + 1] == 'x' || string[i + 1] == 'X')
+        ) {
+            i += 2
+            effectiveRadix = 16
+        }
+        if (effectiveRadix == 0) effectiveRadix = 10
+        if (effectiveRadix < 2 || effectiveRadix > 36) return Double.NaN
+
+        var result = 0.0
+        var hasDigits = false
+        while (i < n) {
+            val digit = Character.digit(string[i], effectiveRadix)
+            if (digit < 0) break
+            result = result * effectiveRadix + digit
+            hasDigits = true
+            i++
+        }
+        if (!hasDigits) return Double.NaN
+        return if (negative) -result else result
+    }
+
+    // @Fix by Claude, same pattern/reason as encodeURI/parseInt above. This
+    // function itself was no longer called from Numberx.kt after that fix,
+    // but remained public — fixed here too in case anything else in the
+    // codebase calls RhinoUtils.parseFloat directly, and so the risky
+    // callGlobalFunction helper below can be removed entirely (no callers left).
+    // zh-CN: 修复，原因和上面的 encodeURI/parseInt 一样。这个函数本身在
+    // Numberx.kt 那次修复后已经没有被调用了，但它仍然是 public 的——这里
+    // 一并修掉，以防项目里还有别处直接调用 RhinoUtils.parseFloat，也让下面
+    // 那个高风险的 callGlobalFunction 辅助函数彻底没有调用方，可以整个删掉。
+    @JvmStatic
+    fun parseFloat(scriptRuntime: ScriptRuntime, str: String?): Double = parseFloatPrefix(str ?: return Double.NaN)
+
+    private val PARSE_FLOAT_PREFIX_REGEX = Regex("""^[+-]?(?:Infinity|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)""")
+
+    /**
+     * Native, allocation-light re-implementation of ECMAScript `parseFloat`:
+     * skip leading whitespace, match a leading numeric token (optional sign,
+     * digits, optional fraction, optional exponent, or "Infinity"), ignore
+     * any trailing non-numeric characters, and return NaN if no valid token
+     * is found.
+     * zh-CN: 原生实现的 ECMAScript `parseFloat`（低分配开销）：跳过前导
+     * 空白，匹配一个前导数字 token（可选符号 + 数字 + 可选小数 + 可选
+     * 指数，或 "Infinity"），忽略后面多余的非数字字符，匹配不到有效
+     * token 时返回 NaN。
+     */
+    @JvmStatic
+    fun parseFloatPrefix(string: String): Double {
+        val trimmed = string.trimStart()
+        val token = PARSE_FLOAT_PREFIX_REGEX.find(trimmed)?.value ?: return Double.NaN
+        return when {
+            token.endsWith("Infinity") -> if (token.startsWith("-")) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
+            else -> token.toDoubleOrNull() ?: Double.NaN
+        }
+    }
 
     @JvmStatic
     fun ensureNativeArrayLength(o: NativeArray, length: Int, desc: String) {

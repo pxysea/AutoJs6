@@ -95,6 +95,7 @@ class Images(scriptRuntime: ScriptRuntime) : Augmentable(scriptRuntime), AsEmitt
         ::requestScreenCapture.name to AS_GLOBAL,
         ::requestScreenCaptureAsync.name to AS_GLOBAL,
         ::stopScreenCapture.name,
+        ::stopScreenCapturerForegroundService.name,
         ::getScreenCaptureOptions.name,
         ::save.name,
         ::saveImage.name,

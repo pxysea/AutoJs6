@@ -319,7 +319,25 @@ class Numberx(private val scriptRuntime: ScriptRuntime) : Augmentable(scriptRunt
         fun parseFloatRhinoRuntime(scriptRuntime: ScriptRuntime, string: Any?, radix: Any? = null): Double {
             string ?: return Double.NaN
             var str = Context.toString(string)
-            if (radix.isJsNullish()) return RhinoUtils.parseFloat(scriptRuntime, str)
+            // @Fix by Claude, following an OOM report.
+            //  ! Previously this delegated to RhinoUtils.parseFloat(scriptRuntime, str),
+            //  ! which round-trips through a full Rhino global-function call on every
+            //  ! single invocation: scope property lookup for "parseFloat" -> acquire/
+            //  ! enter a Rhino Context -> invoke the JS built-in parseFloat via Rhino's
+            //  ! call machinery. Under tight-loop/high-frequency calls this round trip
+            //  ! is dramatically more expensive (and was observed to leak memory until
+            //  ! OOM) than a native parse. Sibling functions in this same file (e.g.
+            //  ! parseRatioRhino, parseAnyRhino's numeric branch) already avoid this by
+            //  ! parsing natively; this branch was the odd one out. See parseFloatPrefix
+            //  ! for the native ECMAScript-parseFloat-compatible implementation.
+            //  ! zh-CN: 之前这里委托给 RhinoUtils.parseFloat(scriptRuntime, str)，每次
+            //  ! 调用都会走一次完整的 Rhino 全局函数调用往返：在作用域里按名字查找
+            //  ! "parseFloat" -> 获取/进入一次 Rhino Context -> 通过 Rhino 的调用机制
+            //  ! 反过来调用 JS 内置的 parseFloat。在高频/循环调用场景下，这个往返的
+            //  ! 开销远大于原生解析，且实测会导致内存持续增长直至 OOM。文件内的同类
+            //  ! 函数（如 parseRatioRhino、parseAnyRhino 的数值分支）本来就是原生解析，
+            //  ! 唯独这条分支绕了远路。原生实现见 parseFloatPrefix。
+            if (radix.isJsNullish()) return RhinoUtils.parseFloatPrefix(str)
             var niceRadix = ensureNumberLikeInternal(radix, true, name = toFunctionName(Numberx::class, ::parseFloat, "radix"))
             if (niceRadix.isNaN() || niceRadix.isInfinite()) niceRadix = 10.0
 
@@ -337,6 +355,10 @@ class Numberx(private val scriptRuntime: ScriptRuntime) : Augmentable(scriptRunt
                 Double.NaN
             }
         }
+
+        // parseFloatPrefix 的实际实现搬到了 RhinoUtils.parseFloatPrefix——
+        // RhinoUtils.parseFloat(scriptRuntime, str) 本身也需要同一套原生
+        // 解析逻辑（见该文件），不在这里重复维护一份一样的正则。
 
         @JvmStatic
         @RhinoRuntimeFunctionInterface
