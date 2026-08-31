@@ -91,10 +91,33 @@ open class ImageWrapper : Shootable<ImageWrapper> {
             throw AssertionError("Both bitmap and image are null")
         }
 
-    val bgrMat
-        get() = Mat().also {
-            Imgproc.cvtColor(mat, it, Imgproc.COLOR_BGRA2BGR)
-            mBgrMat = it
+    val bgrMat: Mat
+        get() {
+            ensureNotRecycled()
+            // @Fix by Claude on Aug 31, 2026, following an OOM report on repeated bgrMat access.
+            //  ! Previously a brand-new Mat was allocated on every property access and
+            //  ! unconditionally overwrote `mBgrMat`, silently leaking the native memory
+            //  ! of the mat that had been referenced by `mBgrMat` before (no finalizer-based
+            //  ! safety net exists anymore since the Cleaner mechanism was removed for issue #372).
+            //  ! This is especially severe for long-running scripts that repeatedly compare
+            //  ! a persistent ImageWrapper (e.g. a template loaded once via images.read) against
+            //  ! other images in a loop (e.g. images.ssim/psnr/mse/... in a while (true) loop),
+            //  ! where every iteration would leak one native Mat buffer.
+            //  ! zh-CN:
+            //  ! 此前每次访问该属性都会分配一个全新的 Mat, 并无条件覆盖 `mBgrMat` 字段,
+            //  ! 导致原 `mBgrMat` 引用的原生内存被静默泄漏 (自 issue #372 移除 Cleaner 机制后,
+            //  ! 已不存在基于 finalize 的兜底回收机制). 对于长时间运行且反复比较同一持久化
+            //  ! ImageWrapper (例如通过 images.read 一次性加载的模板图) 的脚本 (如在
+            //  ! while (true) 循环中调用 images.ssim/psnr/mse 等方法) 而言尤为严重,
+            //  ! 每次循环迭代都会泄漏一个原生 Mat 缓冲区.
+            val bgr = mBgrMat
+            if (bgr != null) {
+                return bgr
+            }
+            return Mat().also {
+                Imgproc.cvtColor(mat, it, Imgproc.COLOR_BGRA2BGR)
+                mBgrMat = it
+            }
         }
 
     var plane: Image.Plane?

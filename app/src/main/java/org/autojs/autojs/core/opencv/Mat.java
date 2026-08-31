@@ -166,9 +166,42 @@ public class Mat extends org.opencv.core.Mat {
         }
     }
 
+    // @Fix by Claude on Aug 31, 2026, following an OOM report caused by leaked native Mat buffers.
+    //  ! This override used to have an empty body, which unconditionally suppressed the
+    //  ! GC-time safety net that org.opencv.core.Mat.finalize() normally provides.
+    //  ! Since the PhantomReference-based Cleaner mechanism (org.autojs.autojs.core.cleaner.Cleaner)
+    //  ! was removed for issue #372, there has been NO remaining mechanism to reclaim the native
+    //  ! pixel buffer of a Mat whose release() was never called (e.g. due to a script exception,
+    //  ! an early return on some code path, or simply a forgotten release() call in user script
+    //  ! code). Native memory is invisible to the JVM heap, so the GC feels no pressure to collect
+    //  ! these objects either; the leak is therefore permanent and unbounded for the process
+    //  ! lifetime, which can eventually starve the whole device of memory (not just this app),
+    //  ! occasionally severe enough on some devices/ROMs to trigger a system-wide freeze or reboot.
+    //  !
+    //  ! release() is idempotent (guarded by `mReleased` and `synchronized`), so calling it again
+    //  ! here is a safe no-op when the caller already released explicitly. super.finalize() is
+    //  ! still invoked afterwards so the native Mat header itself (not just its pixel data) is
+    //  ! properly deleted by the upstream OpenCV implementation.
+    //  !
+    //  ! zh-CN:
+    //  ! 此前该方法为空实现, 无条件屏蔽了 org.opencv.core.Mat.finalize() 原本提供的
+    //  ! GC 阶段兜底回收机制. 自 issue #372 移除基于 PhantomReference 的 Cleaner 机制
+    //  ! (org.autojs.autojs.core.cleaner.Cleaner) 后, 对于那些 release() 从未被调用的 Mat
+    //  ! (例如脚本抛出异常/某条代码路径提前返回/用户脚本忘记调用 release() 等情况),
+    //  ! 已不存在任何机制回收其原生像素缓冲区. 原生内存对 JVM 堆不可见, GC 也不会因此
+    //  ! 感受到内存压力而主动回收这些对象, 泄漏将随进程生命周期无限累积, 最终可能耗尽
+    //  ! 整个设备的内存 (而不仅仅是本应用), 在部分设备/ROM 上足以引发系统级卡死甚至重启.
+    //  !
+    //  ! release() 具备幂等性 (由 `mReleased` 与 synchronized 保护), 因此在调用方已显式
+    //  ! release() 的情况下, 此处再次调用是安全的空操作. 之后仍会调用 super.finalize(),
+    //  ! 以便上游 OpenCV 实现正确删除原生 Mat 对象本身 (而不仅是其像素数据).
     @Override
     protected void finalize() throws Throwable {
-        /* Empty body. */
+        try {
+            release();
+        } finally {
+            super.finalize();
+        }
     }
 
 }
