@@ -1,5 +1,7 @@
 @file:Suppress("SpellCheckingInspection")
 
+
+
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 rootProject.name = "AutoJs6"
@@ -40,9 +42,15 @@ private val libs = listOf(
     "root-shell-1_6",
 )
 
+
+// include(":plugin-api:browser")
+// include(":plugin-api:browser-api")
+
 private val pluginApi = listOf(
     "paddle-ocr-api",
     "paddle-ocr-engine",
+    "browser",
+    "browser-api"
 )
 
 include(

@@ -107,6 +107,7 @@ webkit = "1.14.0"
 work-runtime = "2.11.0"
 xz = "1.10"
 zip4j = "2.11.5"
+jetbrains-kotlin-jvm = "2.3.0"
 
 [libraries]
 
@@ -197,3 +198,4 @@ zip4j = { module = "net.lingala.zip4j:zip4j", version.ref = "zip4j" }
 [plugins]
 
 foojay-resolver-convention = { id = "org.gradle.toolchains.foojay-resolver-convention", version.ref = "foojay-resolver-convention" }
+jetbrains-kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "jetbrains-kotlin-jvm" }

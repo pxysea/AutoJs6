@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+
+    @OtherXmlVersions [ default, v30, v31 ]
+
+    isAccessibilityTool="true" (API 31+):
+    Android 14 起, 带 accessibilityDataSensitive 标记的控件 (如系统权限弹窗
+    com.android.permissioncontroller 的按钮) 只对声明了 isAccessibilityTool 的
+    无障碍服务可见. 不加这个属性时 text("允许") 之类的选择器在这些窗口里永远
+    找不到控件, 只能靠硬编码坐标点击.
+
+    flagInputMethodEditor (API 33+):
+    允许无障碍服务通过 AccessibilityService.getInputMethod() 拿到当前输入框的
+    AccessibilityInputConnection，像输入法一样直接提交文字（commitText，中文也行）、
+    删除（deleteSurroundingText）、触发键盘动作（performEditorAction，如搜索/发送）。
+    脚本里：auto.service.getInputMethod().getCurrentInputConnection().commitText("你好", 1, null)
+    用于 setText 不生效、又不想按坐标逐个点按键的输入框（按键布局拿不到：搜狗等输入法
+    的按键是自绘的，不暴露无障碍节点）。
+
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+                       android:accessibilityEventTypes="typeAllMask"
+                       android:accessibilityFeedbackType="feedbackAllMask"
+                       android:accessibilityFlags="flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows|flagRequestEnhancedWebAccessibility|flagRequestFilterKeyEvents|flagInputMethodEditor"
+                       android:canPerformGestures="true"
+                       android:canRequestEnhancedWebAccessibility="true"
+                       android:canRequestFilterKeyEvents="true"
+                       android:canRetrieveWindowContent="true"
+                       android:canTakeScreenshot="true"
+                       android:isAccessibilityTool="true"
+                       android:packageNames="@null"
+                       android:description="@string/text_a11y_service_description"
+                       android:notificationTimeout="0" />

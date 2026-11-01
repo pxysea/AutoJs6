@@ -6,7 +6,6 @@ import static android.util.Log.ERROR;
 import static android.util.Log.INFO;
 import static android.util.Log.VERBOSE;
 import static android.util.Log.WARN;
-import static android.util.Log.d;
 
 import androidx.annotation.NonNull;
 
@@ -36,7 +35,7 @@ public class GlobalConsole extends ConsoleImpl {
     public String println(int level, @NonNull CharSequence charSequence) {
         String log = String.format(Locale.getDefault(), "%s/%s: %s",
                 mDateFormat.format(new Date()), getLevelChar(level), charSequence);
-        LOGGER.log(toLog4jLevel(level), log);
+        // LOGGER.log(toLog4jLevel(level), log);
         // d(TAG, log);
         super.println(level, log);
         return log;

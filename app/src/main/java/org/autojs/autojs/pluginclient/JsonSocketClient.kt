@@ -222,7 +222,7 @@ class JsonSocketClient(service: DevPluginService?, private val ctx: Context, pri
 
     @MainThread
     override fun onSocketData(element: JsonElement) {
-        Log.d(TAG, "onSocketData...")
+        // Log.d(TAG, "onSocketData...")
         try {
             if (!element.isJsonObject) {
                 onSocketError(Exception("Not a JSON object"))

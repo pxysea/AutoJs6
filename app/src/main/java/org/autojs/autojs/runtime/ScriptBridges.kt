@@ -61,8 +61,25 @@ class ScriptBridges : IScriptBridges {
         if (listLike is UiObjectCollection) {
             val arr = toArray(listLike.nodes)
             val boundThis = Context.javaToJS(listLike, arr) as Scriptable
+            // @Fix by Claude on Sep 2, 2026.
+            // 原实现会把 UiObjectCollection 的全部 public 方法（含继承自 Object 的
+            // iterator/wait/notify/notifyAll 等）都反射绑定为 arr 的同名属性。
+            // 其中 "iterator" 这个名字与 Rhino NativeArray/Array.from 等内部机制
+            // 用于解析迭代协议所依赖的属性/符号发生冲突：一旦 arr.put("iterator", ...)
+            // 把它覆盖成 UiObjectCollection#iterator()（一个返回 java.util.Iterator
+            // 的普通 Java 方法，而非 Rhino 期望的 JS 可调用迭代器工厂），
+            // Array.from(arr) 在某些时序下（典型场景：脚本运行过程中才通过
+            // find() 首次真正查找到目标控件，而不是脚本启动前该控件已经在界面上）
+            // 会把返回值解析错乱甚至丢失，导致 waitForElement/findElement 拿到 null。
+            // 这里跳过会与内置迭代协议冲突的方法名，避免其覆盖 arr 自身的迭代能力；
+            // 同时顺带跳过 wait/notify/notifyAll 这几个从 Object 继承来的同步原语方法，
+            // 它们绑定到 JS 数组上本就没有意义，保留只会带来同样风险。
+            val skippedMethodNames = setOf("iterator", "wait", "notify", "notifyAll")
             listLike::class.java.methods.forEach {
                 val name = it.name
+                if (name in skippedMethodNames) {
+                    return@forEach
+                }
                 val method = NativeJavaMethod(it, name)
                 val bound = BoundFunction(cx, arr, method, boundThis, emptyArray())
                 arr.put(name, arr, bound)

@@ -149,3 +149,58 @@
 # Toaster
 
 -keep class com.hjq.toast.** {*;}
+
+-keep class com.google.mlkit.common.internal.** {*;}
+-keep class com.google.mlkit.vision.barcode.** {*;}
+-keep class android.view.** {*;}
+
+-keep class org.autojs.autojs.timing.AlarmTimedTaskScheduler {
+    public <init>();
+}
+-keep class com.google.mlkit.vision.common.internal.VisionCommonRegistrar {
+    public <init>();
+}
+-keep class com.google.mlkit.vision.text.internal.TextRegistrar {
+    public <init>();
+}
+
+# 防止 R8 (full mode) 错误裁剪实现 LayoutInflater.Factory2 的类
+-keep class * implements android.view.LayoutInflater$Factory2 {
+    public *** onCreateView(...);
+}
+-keep class * implements android.view.LayoutInflater$Factory {
+    public *** onCreateView(...);
+}
+
+# 如果 BaseActivity 自己实现了 Factory2，直接连类一起 keep 更保险
+-keep class org.autojs.autojs.ui.BaseActivity {
+    *;
+}
+
+# AndroidX AppCompat 的核心 Delegate 实现类同样容易被误裁
+-keep class androidx.appcompat.app.AppCompatDelegateImpl {
+    *;
+}
+-keep class androidx.appcompat.app.AppCompatViewInflater {
+    *;
+}
+
+# Please add these rules to your existing keep rules in order to suppress warnings.
+# This is generated automatically by the Android Gradle plugin.
+-dontwarn com.twofortyfouram.annotation.Slow
+-dontwarn edu.umd.cs.findbugs.annotations.NonNull
+-dontwarn edu.umd.cs.findbugs.annotations.SuppressFBWarnings
+-dontwarn java.beans.BeanInfo
+-dontwarn java.beans.IntrospectionException
+-dontwarn java.beans.Introspector
+-dontwarn java.beans.PropertyDescriptor
+-dontwarn javax.xml.stream.XMLInputFactory
+-dontwarn javax.xml.stream.XMLStreamReader
+-dontwarn org.joda.convert.FromString
+-dontwarn org.joda.convert.ToString
+-dontwarn org.slf4j.impl.StaticLoggerBinder
+-dontwarn com.infradna.tool.bridge_method_injector.WithBridgeMethods
+-dontwarn com.twofortyfouram.annotation.Slow$Speed
+-dontwarn edu.umd.cs.findbugs.annotations.CheckForNull
+-dontwarn java.beans.ConstructorProperties
+-dontwarn java.beans.Transient
