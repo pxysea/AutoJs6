@@ -31,7 +31,198 @@
         android:name="org.autojs.permission.PLUGIN"
         android:protectionLevel="signature" />
 
+    <uses-permission android:name="org.autojs.permission.AI_RUNTIME" />
+    <uses-permission android:name="org.autojs.permission.AGENT_RUNTIME" />
     <uses-permission android:name="org.autojs.permission.PLUGIN" />
+    <uses-permission android:name="org.autojs.plugin.mail.permission.RUNTIME" />
+    <uses-permission android:name="org.autojs.plugin.epub.permission.RUNTIME" />
+    <uses-permission android:name="org.autojs.plugin.xlsx.permission.RUNTIME" />
+    <uses-permission android:name="org.autojs.plugin.pdf.permission.RUNTIME" />
+    <uses-permission android:name="org.autojs.plugin.speech.permission.RUNTIME" />
+    <uses-permission android:name="org.autojs.plugin.nodejs.permission.RUNTIME" />
+    <uses-permission android:name="org.autojs.permission.BUN_PACKAGED_RUNTIME" />
+    <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
+
+    <queries>
+        <package android:name="org.autojs.autojs6" />
+        <provider android:authorities="org.autojs.autojs6.agent.runtime" />
+        <!-- Apps with a launcher entry stay visible to app.launch / launchApp / getPackageName in packaged apps without QUERY_ALL_PACKAGES (feedback-680 P16.2). -->
+        <!-- zh-CN: 打包应用不勾 QUERY_ALL_PACKAGES 时, app.launch / launchApp / getPackageName 也能看到有桌面入口的应用 (feedback-680 P16.2). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.MAIL_PACKAGED" />
+            <category android:name="mail" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.EPUB_PACKAGED" />
+            <category android:name="epub" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.EPUB_PACKAGED_READER_OPEN" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.nodejs.PACKAGED_WAKE" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.nodejs.PACKAGED_RUNTIME" />
+            <category android:name="nodejs" />
+        </intent>
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.amber.player" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.mcp.server" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.shell.terminal" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.macaw.speech" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.chime.alarm" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.prism.camera" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.paper.pdf" />
+        <package android:name="io.github.supermonster003.autojs6.plugin.three.slate.studio" />
+        <intent>
+            <action android:name="org.autojs.plugin.INFO" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.bun.RUNTIME" />
+            <category android:name="bun" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.bun.PACKAGED_RUNTIME" />
+            <category android:name="bun" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.THREE_STOVE_AGENT" />
+            <category android:name="three-stove-agent" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.MAIL" />
+            <category android:name="mail" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.INSTALLER" />
+            <category android:name="installer" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.EPUB" />
+            <category android:name="epub" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.TERMINAL" />
+            <category android:name="terminal" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.TERMINAL_OPEN" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.TERMINAL_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.BATCH_RENAME" />
+            <category android:name="batch-rename" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.GALLERY" />
+            <category android:name="gallery" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.SPEECH" />
+            <category android:name="speech" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.speech.PACKAGED" />
+            <category android:name="speech" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.ALARM" />
+            <category android:name="alarm" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.CAMERA" />
+            <category android:name="camera" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.PDF" />
+            <category android:name="pdf" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.PDF_PACKAGED" />
+            <category android:name="pdf" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.PDF_PACKAGED_VIEWER_OPEN" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.MEDIA_STUDIO" />
+            <category android:name="media-studio" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.XLSX" />
+            <category android:name="xlsx" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.XLSX_PACKAGED" />
+            <category android:name="xlsx" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.XLSX_PACKAGED_VIEWER_OPEN" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.AI_PROVIDER" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.AI_PROVIDER_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.YOLO" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.EDITOR" />
+            <category android:name="ace-editor" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.OPENCV" />
+            <category android:name="opencv-runtime" />
+        </intent>
+        <intent>
+            <action android:name="org.autojs.plugin.IMAGE_QUANT" />
+            <category android:name="imagequant-runtime" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="com.android.settings.TTS_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.tts.engine.INSTALL_TTS_DATA" />
+        </intent>
+        <!-- The system clock app intents of alarms.system (3-Chime Alarm roadmap D8). -->
+        <!-- zh-CN: alarms.system 使用的系统时钟应用 Intent (3-Chime Alarm 路线图 D8). -->
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_TIMER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SHOW_TIMERS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DISMISS_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SNOOZE_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DISMISS_TIMER" />
+        </intent>
+    </queries>
 
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -72,6 +263,7 @@
 
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
@@ -98,6 +290,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
@@ -146,6 +340,7 @@
     <uses-permission android:name="android.permission.ACCESS_LOCATION_EXTRA_COMMANDS" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
@@ -207,11 +402,11 @@
         android:icon="${icon}"
         android:label="${appName}"
         android:largeHeap="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:localeConfig="@xml/locales_config"
-        android:usesCleartextTraffic="true"
         tools:ignore="DataExtractionRules"
         tools:targetApi="tiramisu">
 
@@ -223,79 +418,26 @@
             android:name="CHANNEL"
             android:value="${CHANNEL}" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.splash.SplashActivity"
-            android:exported="true"
-            android:theme="@style/AppTheme.Splash">
+
+
+
+
+
+
+
+        <!-- WorkManager is initialized on demand through App's Configuration.Provider. -->
+        <!-- zh-CN: WorkManager 通过 App 的 Configuration.Provider 按需初始化. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
 
             <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/app_shortcuts" />
-        </activity>
-
-        <activity-alias
-            android:name="org.autojs.autojs.launcher.AdaptiveIconAlias"
-            android:enabled="true"
-            android:exported="true"
-            android:icon="${icon}"
-            android:targetActivity="org.autojs.autojs.ui.splash.SplashActivity">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="${intentCategory}" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/app_shortcuts" />
-        </activity-alias>
-
-        <activity-alias
-            android:name="org.autojs.autojs.launcher.TransparentBackgroundIconAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/autojs6_material"
-            android:targetActivity="org.autojs.autojs.ui.splash.SplashActivity">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="${intentCategory}" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/app_shortcuts" />
-        </activity-alias>
-
-        <activity
-            android:name="org.autojs.autojs.ui.main.MainActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:theme="@style/AppTheme.FullScreen" />
-
-        <activity
-            android:name="org.autojs.autojs.ui.main.scripts.DisplayManifestActivity"
-            android:theme="@style/AppTheme.Settings" />
-
-        <activity
-            android:name="org.autojs.autojs.ui.main.scripts.DisplayMediaInfoActivity"
-            android:theme="@style/AppTheme.Settings" />
-
-        <activity
-            android:name="org.autojs.autojs.ui.settings.DisplayReleaseHistoryActivity"
-            android:theme="@style/AppTheme.Settings" />
-
-        <activity
-            android:name="org.autojs.autojs.external.shortcut.ShortcutActivity"
-            android:exported="true"
-            android:taskAffinity="org.autojs.autojs.external.shortcut.ShortcutActivity"
-            android:theme="@android:style/Theme.NoDisplay">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -308,31 +450,21 @@
                 android:resource="@xml/provider_paths" />
         </provider>
 
-        <activity
-            android:name="org.autojs.autojs.ui.edit.EditActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize|locale"
-            android:launchMode="standard"
-            android:multiprocess="true"
-            android:taskAffinity="org.autojs.autojs.edit"
-            android:theme="@style/EditorTheme" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.edit.keyboard.SymbolsSettingsActivity"
-            android:theme="@style/AppTheme.Settings" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.settings.AboutActivity"
-            android:theme="@style/AppTheme.Settings" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.settings.PreferencesActivity"
-            android:exported="true"
-            android:label="@string/text_app_shortcut_settings_long_label"
-            android:theme="@style/AppTheme.Settings" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.settings.DeveloperOptionsActivity"
-            android:theme="@style/AppTheme.Settings" />
+
+
+
+
+
+
+
+
+
+
+
 
         <activity
             android:name="org.autojs.autojs.ui.error.CrashReportActivity"
@@ -343,71 +475,26 @@
             android:excludeFromRecents="true" />
 
         <activity
-            android:name="org.autojs.autojs.external.tasker.TaskerScriptEditActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize|locale" />
-
-        <activity
-            android:name="org.autojs.autojs.ui.project.BuildActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize|locale" />
-
-        <activity
             android:name="org.autojs.autojs.ui.error.ErrorDialogActivity"
             android:theme="@style/AppTheme.Transparent"
             android:exported="false" />
 
-        <activity android:name="org.autojs.autojs.ui.project.ProjectConfigActivity" />
 
-        <activity android:name="org.autojs.autojs.ui.keystore.ManageKeyStoreActivity" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.storage.TrashActivity"
-            android:theme="@style/AppTheme.Settings" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.storage.VersionHistoryActivity"
-            android:theme="@style/AppTheme.Settings" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.log.LogActivity"
-            android:exported="true"
-            android:label="@string/text_app_shortcut_log_long_label"
-            android:taskAffinity="org.autojs.autojs.ui.log.LogActivity"
-            android:launchMode="singleTop"
-            android:theme="@style/AppTheme.FullScreen" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.doc.DocumentationActivity"
-            android:exported="true"
-            android:label="@string/text_app_shortcut_docs_long_label"
-            android:taskAffinity="org.autojs.autojs.ui.doc.DocumentationActivity"
-            android:launchMode="singleTop"
-            android:theme="@style/AppTheme.FullScreen" />
 
-        <activity
-            android:name="org.autojs.autojs.theme.app.ColorSearchHelpActivity"
-            android:theme="@style/AppTheme.FullScreen" />
 
-        <activity android:name="org.autojs.autojs.ui.shortcut.AppsIconSelectActivity" />
 
-        <activity android:name="org.autojs.autojs.ui.timing.TimedTaskSettingActivity" />
 
-        <activity
-            android:name="org.autojs.autojs.ui.shortcut.ShortcutCreateActivity"
-            android:theme="@style/AppTheme.Transparent" />
 
-        <activity
-            android:name="org.autojs.autojs.external.widget.ScriptWidgetSettingsActivity"
-            android:exported="false">
 
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
-            </intent-filter>
 
-            <intent-filter>
-                <action android:name="android.intent.action.CREATE_SHORTCUT" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+
+
+
+
 
         <service android:name="org.autojs.autojs.ui.enhancedfloaty.FloatyService" />
 
@@ -420,53 +507,65 @@
                 android:value="To ensure the app can smoothly complete automation workflow even when running in the background" />
         </service>
 
-        <service android:name="org.autojs.autojs.external.ScriptExecutionIntentService" />
-
-        <activity android:name="org.autojs.autojs.external.tasker.TaskPrefEditActivity" />
+        <service
+            android:name="org.autojs.autojs.core.media.ScriptMusicService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <service
-            android:name="org.autojs.autojs.external.tile.LayoutBoundsTile"
-            android:exported="true"
-            android:icon="@drawable/ic_circular_menu_bounds"
-            android:label="@string/text_inspect_layout_bounds"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-
-            <meta-data
-                android:name="android.service.quicksettings.ACTIVE_TILE"
-                android:value="false" />
-
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
+            android:name="org.autojs.autojs.engine.NodeBridgeEngineDispatchService"
+            android:exported="false" />
 
         <service
-            android:name="org.autojs.autojs.external.tile.LayoutHierarchyTile"
-            android:exported="true"
-            android:icon="@drawable/ic_circular_menu_hierarchy"
-            android:label="@string/text_inspect_layout_hierarchy"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            android:name="org.autojs.autojs.engine.NodeBridgeRhinoExecutionService"
+            android:exported="false" />
 
-            <meta-data
-                android:name="android.service.quicksettings.ACTIVE_TILE"
-                android:value="false" />
+        <service
+            android:name="org.autojs.autojs.engine.NodeBridgeUiDispatchService"
+            android:exported="false" />
 
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
+        <service
+            android:name="org.autojs.autojs.engine.NodeAudioRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
-        <activity-alias
-            android:name="org.autojs.autojs.external.tasker.PluginActivity"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:targetActivity="org.autojs.autojs.external.tasker.TaskPrefEditActivity"
-            tools:ignore="ExportedActivity">
+        <service
+            android:name="org.autojs.autojs.engine.RuntimeWebMediaService"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
 
-            <intent-filter>
-                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING" />
-            </intent-filter>
-        </activity-alias>
+        <activity
+            android:name="org.autojs.autojs.engine.RuntimeComposeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/ScriptTheme" />
+
+        <activity
+            android:name="org.autojs.autojs.engine.RuntimeInteropActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/ScriptTheme" />
+
+        <activity
+            android:name="org.autojs.autojs.engine.RuntimeWebActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/ScriptTheme.Transparent" />
+
+        <activity
+            android:name="org.autojs.autojs.engine.NodeBridgeUiActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+
+        <activity
+            android:name="org.autojs.autojs.engine.NodeDialogActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+
+
 
         <receiver
             android:name="org.autojs.autojs.external.receiver.StaticBroadcastReceiver"
@@ -512,78 +611,11 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name="org.autojs.autojs.external.tasker.FireSettingReceiver"
-            android:exported="true"
-            android:process=":background"
-            tools:ignore="ExportedReceiver">
 
-            <!-- this Intent filter allows the plug-in to be discovered by the host. -->
 
-            <intent-filter>
-                <action android:name="com.twofortyfouram.locale.intent.action.FIRE_SETTING" />
-            </intent-filter>
-        </receiver>
 
-        <activity
-            android:name="org.autojs.autojs.external.open.EditIntentActivity"
-            android:exported="true"
-            android:label="@string/text_edit_script">
 
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.EDIT" />
 
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="file" />
-                <data android:scheme="content" />
-                <data android:mimeType="application/x-javascript" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name="org.autojs.autojs.external.open.RunIntentActivity"
-            android:exported="true"
-            android:label="@string/text_run_script"
-            android:taskAffinity="org.autojs.autojs.external.open.RunIntentActivity"
-            android:theme="@android:style/Theme.NoDisplay">
-
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.EDIT" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="file" />
-                <data android:scheme="content" />
-                <data android:mimeType="application/x-javascript" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name="org.autojs.autojs.external.open.ImportIntentActivity"
-            android:exported="true"
-            android:label="@string/text_import_script"
-            android:theme="@style/AppTheme.Transparent">
-
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.EDIT" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="file" />
-                <data android:scheme="content" />
-                <data android:mimeType="application/x-javascript" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity>
 
         <service
             android:name="org.autojs.autojs.core.notification.NotificationListenerService"
@@ -597,19 +629,6 @@
         </service>
 
         <receiver
-            android:name="org.autojs.autojs.external.widget.ScriptWidget"
-            android:exported="false">
-
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/script_widget_config" />
-        </receiver>
-
-        <receiver
             android:name="org.autojs.autojs.timing.TaskReceiver"
             android:exported="false">
 
@@ -617,6 +636,8 @@
                 <action android:name="org.autojs.autojs.action.task" />
             </intent-filter>
         </receiver>
+
+
 
         <!--<receiver-->
         <!--        android:name="org.autojs.autojs.ui.main.drawer.DrawerFragment.BatteryChangedReceiver"-->
@@ -631,6 +652,8 @@
         <receiver
             android:name="org.autojs.autojs.timing.TimedTaskAlarmReceiver"
             android:exported="false" />
+
+
 
         <receiver
             android:name="org.autojs.autojs.timing.BootCompletedReceiver"
@@ -664,25 +687,25 @@
             </intent-filter>
         </receiver>
 
-        <activity
-            android:name="org.autojs.autojs.theme.app.ColorSelectActivity"
-            android:theme="@style/MtAppTheme.FullScreen" />
 
-        <activity
-            android:name="org.autojs.autojs.theme.app.ColorLibrariesActivity"
-            android:theme="@style/MtAppTheme.FullScreen" />
 
-        <activity
-            android:name="org.autojs.autojs.theme.app.ColorItemsActivity"
-            android:theme="@style/MtAppTheme.FullScreen" />
 
-        <activity
-            android:name="org.autojs.autojs.core.plugin.center.PluginCenterActivity"
-            android:theme="@style/AppTheme.Settings" />
 
+
+
+
+
+
+
+
+
+
+
+        <!-- Keep the running script and its view tree when split-screen changes size classes. -->
+        <!-- zh-CN: 分屏改变窗口尺寸类别时, 保留正在运行的脚本及其视图树. -->
         <activity
             android:name="org.autojs.autojs.execution.ScriptExecuteActivity"
-            android:configChanges="orientation|keyboardHidden|screenSize|locale"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|locale"
             android:theme="@style/ScriptTheme" />
 
         <activity
@@ -764,15 +787,6 @@
         <meta-data
             android:name="moe.shizuku.client.V3_SUPPORT"
             android:value="true" />
-
-        <!-- @Hint by SuperMonster003 on Jul 25, 2025. -->
-        <!--  ! -->
-        <!--  ! This provider is explicitly excluded and manually initialized in org.autojs.autojs.App. -->
-        <!--  ! zh-CN: 此 provider 被显式排除, 并在 org.autojs.autojs.App 手动初始化. -->
-        <provider
-            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
-            android:authorities="${applicationId}.mlkitinitprovider"
-            tools:node="remove" />
 
         <provider
             android:name="org.autojs.autojs.deviceid.DeviceIdProvider"

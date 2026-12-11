@@ -8,16 +8,16 @@
   <p>{{ text_autojs6_synopsis }}</p>
 
   <p>
-    <a href="http://download.autojs6.com"><img alt="GitHub release (latest by date)" src="https://img.shields.io/github/v/release/SuperMonster003/AutoJs6?label=Release"/></a>
-    <a href="http://issues.autojs6.com"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues/SuperMonster003/AutoJs6?color=A24232&label=Issues"/></a>
-    <a href="http://commit.autojs6.com/99a1d8490fac5b6d55f6f183db59ad833a2064ed"><img alt="Created" src="https://img.shields.io/date/1636632233?color=2e7d32&label=Created"/></a>
+    <a href="https://github.com/SuperMonster003/AutoJs6/releases"><img alt="GitHub release (latest by date)" src="https://img.shields.io/github/v/release/SuperMonster003/AutoJs6?label=Release"/></a>
+    <a href="https://github.com/SuperMonster003/AutoJs6/issues"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues/SuperMonster003/AutoJs6?color=A24232&label=Issues"/></a>
+    <a href="https://github.com/SuperMonster003/AutoJs6/commit/99a1d8490fac5b6d55f6f183db59ad833a2064ed"><img alt="Created" src="https://img.shields.io/date/1636632233?color=2e7d32&label=Created"/></a>
     <br>
     <a href="https://developer.android.com/studio/archive"><img alt="Android Studio" src="https://img.shields.io/badge/Android%20Studio-2023.3+-B64FC8"/></a>
     <a href="https://www.jetbrains.com/idea/download/other.html"><img alt="IntelliJ IDEA" src="https://img.shields.io/badge/IntelliJ%20IDEA-2023.3+-EE4677"/></a>
     <br>
     <a href="https://github.com/mozilla/rhino"><img alt="Rhino" src="https://img.shields.io/badge/Rhino-2.0.0--SNAPSHOT-795548"/></a>
     <a href="https://www.jetbrains.com/?from=AutoJs6"><img alt="JetBrains supporter" src="https://img.shields.io/badge/Supporter-JetBrains-AA2786"/></a>
-    <a href="http://project.autojs6.com/blob/master/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/SuperMonster003/AutoJs6?color=534BAE&label=License"/></a>
+    <a href="https://github.com/SuperMonster003/AutoJs6/blob/master/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/SuperMonster003/AutoJs6?color=534BAE&label=License"/></a>
   </p>
 </div>
 
@@ -43,32 +43,43 @@
 
 {{ p_introduction_autojs6_is_based_on_autojs }}.
 
+{{ p_introduction_autojs6_end_of_maintenance }}.
+
 {{ p_introduction_related_autojs_table_announce }}:
 
 | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_introduction_related_autojs_project }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_introduction_related_autojs_app_name }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_introduction_related_autojs_main_developers }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_introduction_related_autojs_development_start_date }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_introduction_related_autojs_development_end_date }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_introduction_related_autojs_active_maintenance_phase_with_unit }}</span> |
 |:------:|:------:|:------:|:------:|:------:|:------:|
-| <span style="word-break:keep-all;white-space:nowrap">[Auto.js](https://github.com/hyb1996/Auto.js)</span> | <span style="word-break:keep-all;white-space:nowrap">[Auto.js](https://github.com/TonyJiangWJ/Auto.js/commit/268ec8895bbfa28fc7715154eb15b1c1eaaefd14#diff-5e01f7d37a66e4ca03deefc205d8e7008661cdd0284a05aaba1858e6b7bf9103R2)</span> | <span style="word-break:keep-all;white-space:nowrap">[hyb1996](https://github.com/hyb1996)</span> | <span style="word-break:keep-all;white-space:nowrap">`2017/01/27`</span> | <span style="word-break:keep-all;white-space:nowrap">`2020/03/13`</span> | <span style="word-break:keep-all;white-space:nowrap">3.13</span> |
-| <span style="word-break:keep-all;white-space:nowrap">Auto.js Pro 7</span> | <span style="word-break:keep-all;white-space:nowrap">Auto.js</span> | <span style="word-break:keep-all;white-space:nowrap">[hyb1996](https://github.com/hyb1996)</span> | <span style="word-break:keep-all;white-space:nowrap">`2019/03/13`</span> | <span style="word-break:keep-all;white-space:nowrap">`2019/07/08`</span> | <span style="word-break:keep-all;white-space:nowrap">0.32</span> |
-| <span style="word-break:keep-all;white-space:nowrap">Auto.js Pro 8</span> | <span style="word-break:keep-all;white-space:nowrap">AutoJsPro</span> | <span style="word-break:keep-all;white-space:nowrap">[hyb1996](https://github.com/hyb1996)</span> | <span style="word-break:keep-all;white-space:nowrap">`2019/10/13`</span> | <span style="word-break:keep-all;white-space:nowrap">`2021/07/24`</span> | <span style="word-break:keep-all;white-space:nowrap">1.78</span> |
-| <span style="word-break:keep-all;white-space:nowrap">[Auto.js](https://github.com/TonyJiangWJ/Auto.js)</span> | <span style="word-break:keep-all;white-space:nowrap">[Auto.js&#160;M](https://github.com/TonyJiangWJ/Auto.js/commit/268ec8895bbfa28fc7715154eb15b1c1eaaefd14#diff-5e01f7d37a66e4ca03deefc205d8e7008661cdd0284a05aaba1858e6b7bf9103R2)</span> | <span style="word-break:keep-all;white-space:nowrap">[TonyJiangWJ](https://github.com/TonyJiangWJ)</span> | <span style="word-break:keep-all;white-space:nowrap">`2019/11/21`</span> | <span style="word-break:keep-all;white-space:nowrap">-</span> | <span style="word-break:keep-all;white-space:nowrap">< {{ data_active_maintenance_phase_tonyjiangwj_auto_js }} ></span> |
-| <span style="word-break:keep-all;white-space:nowrap">[AutoX](https://github.com/kkevsekk1/AutoX)</span> | <span style="white-space:pre">[Autox.js](https://github.com/kkevsekk1/AutoX/commit/8143e4ed893d4af05d22aa791b83a962f9959873#diff-5e01f7d37a66e4ca03deefc205d8e7008661cdd0284a05aaba1858e6b7bf9103R2)</span> | <span style="word-break:keep-all;white-space:nowrap">[kkevsekk1](https://github.com/kkevsekk1)</span> | <span style="word-break:keep-all;white-space:nowrap">`2020/07/24`</span> | <span style="word-break:keep-all;white-space:nowrap">[ `2025/01/07` ]</span> | <span style="word-break:keep-all;white-space:nowrap">4.46</span> |
-| <span style="word-break:keep-all;white-space:nowrap">[Auto.js Pro 9](https://pro.autojs.org/)</span> | <span style="word-break:keep-all;white-space:nowrap">AutoJsPro</span> | <span style="word-break:keep-all;white-space:nowrap">[hyb1996](https://github.com/hyb1996)</span> | <span style="word-break:keep-all;white-space:nowrap">`2021/03/28`</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/02/09`</span> | <span style="word-break:keep-all;white-space:nowrap">1.87</span> |
-| <span style="word-break:keep-all;white-space:nowrap">[AutoJs6](https://github.com/SuperMonster003/AutoJs6)</span> | <span style="word-break:keep-all;white-space:nowrap">[AutoJs6](https://github.com/SuperMonster003/AutoJs6/commit/a8ce1b9acb541e9736c33134be3194c3148a15a3#diff-833a46a97033e77558372a2dce103fd6fee29aaaa899f610022a7aece592ee7bR27)</span> | <span style="word-break:keep-all;white-space:nowrap">[SuperMonster003](https://github.com/SuperMonster003)</span> | <span style="word-break:keep-all;white-space:nowrap">`2021/12/01`</span> | <span style="word-break:keep-all;white-space:nowrap">-</span> | <span style="word-break:keep-all;white-space:nowrap">< {{ data_active_maintenance_phase_supermonster003_autojs6 }} ></span> |
-| <span style="word-break:keep-all;white-space:nowrap">[autojs4](https://github.com/blackcd318/autojs4)</span> | <span style="word-break:keep-all;white-space:nowrap">Auto.js</span> | <span style="word-break:keep-all;white-space:nowrap">[blackcd318](https://github.com/blackcd318)</span> | <span style="word-break:keep-all;white-space:nowrap">`2021/12/15`</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/07/31`</span> | <span style="word-break:keep-all;white-space:nowrap">1.62</span> |
-| <span style="word-break:keep-all;white-space:nowrap">[AutoX](https://github.com/kkevsekk1/AutoX)</span> | <span style="white-space:pre">[Autox.js&#160;v6](https://github.com/kkevsekk1/AutoX/commit/8b6776cff8b0fca4be4a52719b7d7d07c0a058f3#diff-51a0b488f963eb0be6c6599bf5df497313877cf5bdff3950807373912ac1cdc9R130)</span> | <span style="word-break:keep-all;white-space:nowrap">[wilinz](https://github.com/wilinz) / [aiselp](https://github.com/aiselp)</span> | <span style="word-break:keep-all;white-space:nowrap">`2022/05/26`</span> | <span style="word-break:keep-all;white-space:nowrap">[ `2025/01/07` ]</span> | <span style="word-break:keep-all;white-space:nowrap">2.62</span> |
-| <span style="word-break:keep-all;white-space:nowrap">[openautojs](https://github.com/openautojs/openautojs)</span> | <span style="white-space:pre">[OpenAuto.js](https://github.com/openautojs/openautojs/commit/a11feaad025154de9b453ba70b49e94a6ca8b48a#diff-7d757295fcec3b37c258337e048644c258233d79259152e77baa6d36bb0ec418R2)</span> | <span style="word-break:keep-all;white-space:nowrap">[openautojs](https://github.com/openautojs)</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/02/17`</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/04/16`</span> | <span style="word-break:keep-all;white-space:nowrap">0.16</span> |
-| <span style="word-break:keep-all;white-space:nowrap">[AutoJs4](https://github.com/SuperMonster003/AutoJs4)</span> | <span style="word-break:keep-all;white-space:nowrap">[AutoJs4](https://github.com/SuperMonster003/AutoJs4/commit/8de11699b608be1c1f49f0f10e2e2826f8c77978)</span> | <span style="word-break:keep-all;white-space:nowrap">[SuperMonster003](https://github.com/SuperMonster003)</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/04/11`</span> | <span style="word-break:keep-all;white-space:nowrap">-</span> | <span style="word-break:keep-all;white-space:nowrap">< {{ data_active_maintenance_phase_supermonster003_autojs4 }} ></span> |
-| <span style="word-break:keep-all;white-space:nowrap">[AutoX](https://github.com/aiselp/AutoX)</span> | <span style="white-space:pre">[Autox.js&#160;v7](https://github.com/aiselp/AutoX/commit/484491fd5fe12b8203d0b09c181eb0f471c0ea9f#diff-8cff73265af19c059547b76aca8882cbaa3209291406f52df1dafbbc78e80c46R120)</span> | <span style="word-break:keep-all;white-space:nowrap">[aiselp](https://github.com/aiselp)</span> | <span style="word-break:keep-all;white-space:nowrap">`2024/04/21`</span> | <span style="word-break:keep-all;white-space:nowrap">-</span> | <span style="word-break:keep-all;white-space:nowrap">< {{ data_active_maintenance_phase_aiselp_autox }} ></span> |
-| <span style="word-break:keep-all;white-space:nowrap">[Autoxjs_v6_ozobi](https://github.com/ozobiozobi/Autoxjs_v6_ozobi)</span> | <span style="white-space:pre">[Autox.js&#160;v6_ozobi](https://github.com/ozobiozobi/Autoxjs_v6_ozobi/blob/a651d02246e09cfbbfa87e6eaccf900fab/app/build.gradle.kts#L143)</span> | <span style="word-break:keep-all;white-space:nowrap">[ozobiozobi](https://github.com/ozobiozobi)</span> | <span style="word-break:keep-all;white-space:nowrap">`2024/10/01`</span> | <span style="word-break:keep-all;white-space:nowrap">-</span> | <span style="word-break:keep-all;white-space:nowrap">< {{ data_active_maintenance_phase_ozobiozobi_autox_ozobi }} ></span> |
-| <span style="word-break:keep-all;white-space:nowrap">[AutoX](https://github.com/autox-community/AutoX)</span> | <span style="white-space:pre">[Autox.js&#160;v6](https://github.com/autox-community/AutoX/commit/8b6776cff8b0fca4be4a52719b7d7d07c0a058f3#diff-51a0b488f963eb0be6c6599bf5df497313877cf5bdff3950807373912ac1cdc9R130)</span> | <span style="word-break:keep-all;white-space:nowrap">[autox-community](https://github.com/autox-community)</span> | <span style="word-break:keep-all;white-space:nowrap">`2025/03/30`</span> | <span style="word-break:keep-all;white-space:nowrap">-</span> | <span style="word-break:keep-all;white-space:nowrap">< {{ data_active_maintenance_phase_autox_community_autox }} ></span> |
+{{ placeholder_related_autojs_table_rows }}
+
+{{ p_introduction_related_autojs_table_data_updated_on }}.
+
+{{ p_introduction_related_autojs_table_data_entries_sorted_by_recent_active }}.
 
 {{ p_introduction_related_autojs_table_date_is_estimated }}.
 
 {{ p_introduction_related_autojs_table_app_is_free_or_not }}.
 
-{{ p_introduction_related_autojs_table_development_end_date_with_square_brackets }}.
+******
 
-{{ p_introduction_related_autojs_table_active_maintenance_data_with_angle_brackets }}.
+### {{ h3_related_projects }}
+
+******
+
+{{ p_related_projects_autojs4_intro }}.
+
+{{ p_related_projects_baseline_principle }}.
+
+{{ p_related_projects_documentation_relationship }}.
+
+{{ p_related_projects_table_announce }}:
+
+| <span style="word-break:keep-all;white-space:nowrap">{{ table_header_related_projects_project }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_related_projects_description }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_related_projects_links }}</span> |
+|:------:|:------|:------:|
+| <span style="word-break:keep-all;white-space:nowrap">[AutoJs6](https://github.com/SuperMonster003/AutoJs6)</span> | {{ li_related_projects_autojs6_description }} ({{ text_related_projects_current }}) | <span style="word-break:keep-all;white-space:nowrap">[{{ text_related_projects_link_documentation }}](https://github.com/SuperMonster003/AutoJs6-Documentation) / [{{ text_related_projects_link_read_online }}](https://supermonster003.github.io/AutoJs6-Documentation)</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[AutoJs4](https://github.com/SuperMonster003/AutoJs4)</span> | {{ li_related_projects_autojs4_description }} | <span style="word-break:keep-all;white-space:nowrap">[{{ text_related_projects_link_documentation }}](https://github.com/SuperMonster003/AutoJs4-Documentation)</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[AutoJs6-Documentation](https://github.com/SuperMonster003/AutoJs6-Documentation)</span> | {{ li_related_projects_autojs6_documentation_description }} | <span style="word-break:keep-all;white-space:nowrap">[{{ text_related_projects_link_application }}](https://github.com/SuperMonster003/AutoJs6) / [{{ text_related_projects_link_read_online }}](https://supermonster003.github.io/AutoJs6-Documentation)</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[AutoJs4-Documentation](https://github.com/SuperMonster003/AutoJs4-Documentation)</span> | {{ li_related_projects_autojs4_documentation_description }} | <span style="word-break:keep-all;white-space:nowrap">[{{ text_related_projects_link_application }}](https://github.com/SuperMonster003/AutoJs4)</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[AutoJs6-Plugin-AutoJs4-Runtime](https://github.com/SuperMonster003/AutoJs6-Plugin-AutoJs4-Runtime)</span> | {{ li_related_projects_autojs4_runtime_description }} | <span style="word-break:keep-all;white-space:nowrap">[{{ text_related_projects_link_application }}](https://github.com/SuperMonster003/AutoJs6) / [AutoJs4](https://github.com/SuperMonster003/AutoJs4)</span> |
 
 ******
 
@@ -89,6 +100,8 @@
 * {{ li_function_tasker_plugin_support }}
 * {{ li_function_vscode_integration_support }}
 
+{{ text_plugin_native_alignment }}
+
 ******
 
 ### {{ h3_environment }}
@@ -98,15 +111,23 @@
 - {{ li_environment_android_os }}
 - {{ li_environment_api_requirement }}
 
+{{ p_environment_apk_choice }}:
+
+- `arm64-v8a`: {{ li_environment_apk_arm64_v8a }}
+- `armeabi-v7a`: {{ li_environment_apk_armeabi_v7a }}
+- `x86_64` / `x86`: {{ li_environment_apk_x86 }}
+- `universal`: {{ li_environment_apk_universal }}
+
+{{ p_environment_apk_unsure }}.
+
 ******
 
 ### {{ h3_manual }}
 
 ******
 
-* [{{ li_manual_documentation }}](https://docs.autojs6.com)
-* [{{ li_manual_user_manual }}](https://docs.autojs6.com/#/manual)
-* [{{ li_manual_troubleshooting }}](https://docs.autojs6.com/#/qa)
+* [{{ li_manual_documentation }}](https://supermonster003.github.io/AutoJs6-Documentation)
+* [{{ li_manual_troubleshooting }}](https://supermonster003.github.io/AutoJs6-Documentation/#/qa)
 * [{{ h3_project_compilation_and_build }}](#project-compilation-and-build)
 * [{{ h3_script_development_assistance }}](#script-development-assistance)
 
@@ -314,13 +335,7 @@
 
 {{ p_gradle_task_inrt_description }}.
 
-{{ p_gradle_task_inrt_exception }}:
-
-> java.io.FileNotFoundException: template.apk
-
-{{ p_gradle_task_inrt_exception_explanation }}.
-
-> {{ bq_annotation_gradle_task_inrt_rebuild_if_needed }}
+> {{ bq_annotation_gradle_task_inrt_built_in_template }}
 
 - AutoJs6 [app:bundle]
 
@@ -336,12 +351,22 @@
 
 ```text
 {{ label_before }}:
-autojs6-v6.6.2-arm64-v8a.apk
+autojs6-v6.8.0-arm64-v8a.apk
 {{ label_after }}:
-autojs6-v6.6.2-arm64-v8a-0f2a9d74.apk
+autojs6-v6.8.0-arm64-v8a-818d75bb.apk
 ```
 
 > {{ text_reference }}: [Android Docs](https://developer.android.com/studio/run?hl=zh-cn)
+
+#### {{ h4_autojs6_fork_notes }}
+
+{{ p_autojs6_fork_notes_build_without_signing_file }}.
+
+{{ p_autojs6_fork_notes_vendored_jitpack_libraries }}.
+
+{{ p_autojs6_fork_notes_official_plugin_signer }}.
+
+{{ p_autojs6_fork_notes_plugin_contract_libraries }}.
 
 ******
 
@@ -383,6 +408,11 @@ autojs6-v6.6.2-arm64-v8a-0f2a9d74.apk
 
 | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_contribution_contributors }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_contribution_number_of_commits }}</span> | <span style="word-break:keep-all;white-space:nowrap">{{ table_header_contribution_recent_submissions }}</span> |
 |:------:|:------:|:------:|
+| <span style="word-break:keep-all;white-space:nowrap">[X&#x2011;SCI&#x2011;TECH](https://github.com/X-SCI-TECH) `(X.Tech)`</span> | <span style="word-break:keep-all;white-space:nowrap">[1](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+author%3AX-SCI-TECH)</span> | <span style="word-break:keep-all;white-space:nowrap">`2026/11/14`</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[DeanTMaxim](https://github.com/DeanTMaxim) `(DeanT.Maxim)`</span> | <span style="word-break:keep-all;white-space:nowrap">[2](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+author%3ADeanTMaxim)</span> | <span style="word-break:keep-all;white-space:nowrap">`2026/08/21`</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[djbclark](https://github.com/djbclark) `(Daniel JB Clark)`</span> | <span style="word-break:keep-all;white-space:nowrap">[5](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+author%3Adjbclark)</span> | <span style="word-break:keep-all;white-space:nowrap">`2026/07/14`</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[M17764017422](https://github.com/M17764017422)</span> | <span style="word-break:keep-all;white-space:nowrap">[1](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3AM17764017422)</span> | <span style="word-break:keep-all;white-space:nowrap">`2026/03/16`</span> |
+| <span style="word-break:keep-all;white-space:nowrap">[iamsanjaymalakar](https://github.com/iamsanjaymalakar) `(Sanjay Malakar)`</span> | <span style="word-break:keep-all;white-space:nowrap">[1](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3Aiamsanjaymalakar)</span> | <span style="word-break:keep-all;white-space:nowrap">`2026/03/09`</span> |
 | <span style="word-break:keep-all;white-space:nowrap">[Willie169](https://github.com/Willie169)</span> | <span style="word-break:keep-all;white-space:nowrap">[1](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3AWillie169)</span> | <span style="word-break:keep-all;white-space:nowrap">`2026/03/03`</span> |
 | <span style="word-break:keep-all;white-space:nowrap">[LYS86](https://github.com/LYS86) `(Lin)`</span> | <span style="word-break:keep-all;white-space:nowrap">[4](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3ALYS86)</span> | <span style="word-break:keep-all;white-space:nowrap">`2025/12/26`</span> |
 | <span style="word-break:keep-all;white-space:nowrap">[wirsnow](https://github.com/wirsnow)</span> | <span style="word-break:keep-all;white-space:nowrap">[1](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3Awirsnow)</span> | <span style="word-break:keep-all;white-space:nowrap">`2025/05/19`</span> |
@@ -393,11 +423,10 @@ autojs6-v6.6.2-arm64-v8a-0f2a9d74.apk
 | <span style="word-break:keep-all;white-space:nowrap">[LZX284](https://github.com/LZX284) `(AI)`</span> | <span style="word-break:keep-all;white-space:nowrap">[7](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3ALZX284)</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/11/15`</span> |
 | <span style="word-break:keep-all;white-space:nowrap">[kojoe&#x2011;code](https://github.com/kojoe-code) `(抠脚本人)`</span> | <span style="word-break:keep-all;white-space:nowrap">[12](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3Akojoe-code)</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/07/12`</span> |
 | <span style="word-break:keep-all;white-space:nowrap">[aiselp](https://github.com/aiselp)</span> | <span style="word-break:keep-all;white-space:nowrap">[6](https://github.com/SuperMonster003/AutoJs6/pulls?q=is%3Apr+is%3Amerged+author%3Aaiselp)</span> | <span style="word-break:keep-all;white-space:nowrap">`2023/06/14`</span> |
+
 {{ p_contribution_table_data_updated_on }}.
 
 {{ p_contribution_table_data_entries_sorted_by_recent_submissions }}.
-
-{{ p_contribution_table_new_pull_requests_pending_processing }}.
 
 {{ p_contribution_table_some_contributors_not_appearing }}.
 
@@ -405,30 +434,46 @@ autojs6-v6.6.2-arm64-v8a-0f2a9d74.apk
     # --------------------------------------------------------------#
     # Before committing and pushing to the remote GitHub repository #
     # --------------------------------------------------------------#
-    - IDE
-        - The summary of the latest changelog for committing to Git [ DO NOT commit or push ]
     - $projectDir/version.properties
         - Remove the part like [ alpha / beta / ... ] of VERSION_NAME
+        - Builds no longer update VERSION_BUILD or BUILD_TIME [ gradle.properties: autojs.gradle.build.*.enabled=false ], so set both by hand in the release commit:
+          VERSION_BUILD = versionCode = commit count of the release commit plus 1652 [ git rev-list --count HEAD, plus 1, plus the commits removed by the 2026-10 history cleanup ],
+          BUILD_TIME = build time in milliseconds
     - $projectDir/.changelog/lang_zh-Hans.json
-        - Update version name and released date
-        - Translate into other languages
-        - Update TypeScript declarations according to section `dependency` if needed
-    - $projectDir/.readme/template_readme.md
-        - Update Rhino badge
-        - Update Android Studio and IntelliJ IDEA badges [ link: aj6mdgen ]
-        - Update contribution section: [ h3_contribution ] [ link: aj6scrapers ]
-    - $projectDir/.readme/common.json
-        - Update android studio download links and version names [ link: aj6scrapers ]
-        - Update contribution section: var_date_contribution_table_data_updated [ link: aj6scrapers ]
+        - Update version name and released date [ the "Last Active" cell of the AutoJs6 row in the related projects table follows this date ]
+        - Translate into other languages, then run .python/check_translations.py --record-sync after the review
+        - Credit ported or superseded pull requests with "by" and "pr #" references
+    - $projectDir/.utils [ link: aj6scrapers ]
+        - Run single scripts with node instead of run-scrapers.bat when only README data is needed; npm ci first, GITHUB_TOKEN goes in .utils/.env
+        - scrape-and-update-readme-template-contributors-table.mjs: contribution table and var_date_contribution_table_data_updated;
+          pull requests credited without a GitHub merge go into CREDITED_PULL_REQUESTS of fetch-and-parse-autojs6-merged-pr-commits-statistics.mjs
+        - sync-platform-version-data.mjs: Android Studio download links and version names [ reads ../AutoJs6-Gradle-Platform-Versions, run its scrapers first if stale ]
+        - scrape-and-inject-rhino-engine-data.mjs: Rhino badge and var_date_rhino_engine_latest_committed
+        - Skip the Gradle wrapper, foojay resolver and Android version code scrapers at release time, they change build inputs
+        - The scrapers drop the trailing newline of .readme/common.json, restore it
     - $projectDir/.python/generate_markdown.py
-        - Re-generate markdown by running the python script [ link: aj6mdgen ]
-    - Others
-        - Re-generate documentation by running the python script [ link: aj6docgen ]
-        - Check the two-way versions for AutoJs6 and VSCode ext, then publish the ext to Microsoft if needed
-        - Run Gradle task "app:assembleInrtRelease" [ shortcut: C+A+0#- ]
-        - Build APK to determine the final VERSION_BUILD field [ shortcut: C+A+0#A ]
-        - Run Gradle task "app:appendDigestToReleasedFiles" [ shortcut: C+A+0#= ]
-        - Check VERSION_BUILD in version.properties with released apks
-        - Commit and push to GitHub
-        - Publish the latest release with signed APKs
+        - Re-generate markdown [ link: aj6mdgen ], then run it with --check and run py -m unittest discover -s .python -p "test_markdown*.py"
+        - Android Studio and IntelliJ IDEA badges follow MIN_SUPPORTED_*_IDE_VERSION in version.properties when present
+    - Related repositories
+        - Documentation: re-generate only when its sources changed after the last generation [ link: aj6docgen ];
+          push AutoJs6-Documentation and AutoJs6-Plugin-Offline-Docs after the host release is public
+        - VSCode extension: check the two-way versions, VSCODE_EXT_REQUIRED_VERSION in version.properties against the Marketplace version
+          and requiredClientVersionCode of the extension against the host versionCode; publish the extension to Microsoft only if needed
+    - Build
+        - Skip app:assembleInrtRelease: app APKs do not bundle the inrt template [ autojs.apkBuilder.includeBuiltInTemplate=false ],
+          the Release Runtime Kit workflow builds it from the pushed tag
+        - Build signed APKs from a clean checkout of the release commit with app:assembleAppRelease and sign.properties
+          [ arm64-v8a, armeabi-v7a, x86, x86_64, universal ]
+        - Copy app/build/outputs/apk/app/release/*.apk to app/app/release, then run app:appendDigestToReleasedFiles [ output: app/app/releases ]
+        - Check versionName, versionCode [ VERSION_BUILD ] and the signing certificate of the APKs against the previous release
+    - Publish
+        - Run prepush_check.py, push master, then check Android CI and Markdown integrity
+        - Create the GitHub release with tag vX.Y.Z on the release commit: title "X.Y.Z @ YYYY/MM/DD", notes from the zh-Hans changelog of that version
+          with the dependency entries folded into one CHANGELOG.md link [ same as the latest release history in README ], assets from app/app/releases
+        - The tag runs .github/workflows/release-runtime-kit.yml, which uploads autojs6-runtime-kit-*.zip to the same tag release
+          of SuperMonster003/AutoJs6-Runtime-Kits [ never to the AutoJs6 release, users mistook the zip files for the app ]
+          and dispatches the APK Builder Template plugin repository; check both runs and that the AutoJs6 release holds only APKs
+        - The upload token is AUTOJS6_RUNTIME_KIT_REPO_TOKEN, else AUTOJS6_PLUGIN_REPO_TOKEN [ Contents: write on AutoJs6-Runtime-Kits ];
+          to republish the template for an older tag, run its build-from-runtime-kit.yml instead of rerunning this tag workflow
+        - Close the issues that the release notes or comments promised to close after the release
 )

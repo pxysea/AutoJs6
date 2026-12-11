@@ -9,9 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
-import org.autojs.autojs.core.accessibility.AccessibilityTool
 import org.autojs.autojs.core.accessibility.Capture
 import org.autojs.autojs.core.accessibility.LayoutInspector.CaptureAvailableListener
+import org.autojs.autojs.core.accessibility.control.A11yServiceController.EnsureResult
 import org.autojs.autojs.core.console.GlobalConsole
 import org.autojs.autojs.execution.ScriptExecutionGlobalListener
 import org.autojs.autojs.external.fileprovider.AppFileProvider
@@ -20,13 +20,16 @@ import org.autojs.autojs.ipc.LayoutInspectEventBus
 import org.autojs.autojs.pluginclient.DevPluginService
 import org.autojs.autojs.runtime.ScriptRuntime
 import org.autojs.autojs.runtime.api.AppUtils
+import org.autojs.autojs.runtime.api.ActivityShortForms
 import org.autojs.autojs.runtime.api.AppUtils.Companion.ActivityShortForm
 import org.autojs.autojs.runtime.api.AppUtils.Companion.BroadcastShortForm
 import org.autojs.autojs.ui.floating.FloatyWindowManger
 import org.autojs.autojs.ui.floating.FullScreenFloatyWindow
 import org.autojs.autojs.ui.floating.layoutinspector.LayoutBoundsFloatyWindow
 import org.autojs.autojs.ui.floating.layoutinspector.LayoutHierarchyFloatyWindow
-import org.autojs.autojs.util.RhinoUtils.isBackgroundThread
+import org.autojs.autojs.util.ContextUtils.withHostConfiguration
+import org.autojs.autojs.util.ViewUtils
+import org.autojs.autojs6.R
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -56,8 +59,6 @@ open class AutoJs(appContext: Application) : AbstractAutoJs(appContext) {
         ThreadPoolExecutor.DiscardOldestPolicy(),
     )
 
-    private val mA11yTool = AccessibilityTool(appContext)
-
     private val mJob = Job()
     private val mScope = CoroutineScope(Dispatchers.Main.immediate + mJob)
 
@@ -83,31 +84,33 @@ open class AutoJs(appContext: Application) : AbstractAutoJs(appContext) {
         //  # })
 
         LayoutInspectEventBus.events.onEach { event ->
-            try {
-                when (event) {
-                    LayoutInspectEvent.ShowLayoutBounds -> {
-                        mA11yTool.ensureService()
-                        capture(object : LayoutInspectFloatyWindow {
-                            override fun create(capture: Capture) = LayoutBoundsFloatyWindow(capture, appContext, true)
-                        })
-                    }
-                    LayoutInspectEvent.ShowLayoutHierarchy -> {
-                        mA11yTool.ensureService()
-                        capture(object : LayoutInspectFloatyWindow {
-                            override fun create(capture: Capture) = LayoutHierarchyFloatyWindow(capture, appContext, true)
-                        })
-                    }
-                }
-            } catch (e: Exception) {
-                if (isBackgroundThread()) {
-                    throw e
-                }
+            when (event) {
+                LayoutInspectEvent.ShowLayoutBounds -> inspectLayout(object : LayoutInspectFloatyWindow {
+                    override fun create(capture: Capture) = LayoutBoundsFloatyWindow(capture, appContext.withHostConfiguration(), true)
+                })
+                LayoutInspectEvent.ShowLayoutHierarchy -> inspectLayout(object : LayoutInspectFloatyWindow {
+                    override fun create(capture: Capture) = LayoutHierarchyFloatyWindow(capture, appContext.withHostConfiguration(), true)
+                })
             }
         }.launchIn(mScope)
     }
 
     private interface LayoutInspectFloatyWindow {
         fun create(capture: Capture): FullScreenFloatyWindow
+    }
+
+    /**
+     * Starts the service unattended if needed (off the main thread, this flow runs on it) and
+     * carries on with the capture once it is bound, so that one broadcast is enough.
+     * zh-CN: 必要时以无人值守方式启动服务 (在非主线程, 本流运行于主线程), 绑定后接续捕获, 使一次广播即可完成.
+     */
+    private fun inspectLayout(window: LayoutInspectFloatyWindow) {
+        accessibilityTool.ensureServiceAsync { result ->
+            when (result) {
+                is EnsureResult.Failed -> accessibilityTool.explainFailure(result.reason)
+                is EnsureResult.Satisfied -> capture(window)
+            }
+        }
     }
 
     private fun capture(window: LayoutInspectFloatyWindow) {
@@ -119,8 +122,9 @@ open class AutoJs(appContext: Application) : AbstractAutoJs(appContext) {
             }
         }
         inspector.addCaptureAvailableListener(listener)
-        if (!inspector.captureCurrentWindow()) {
+        inspector.captureCurrentWindowWithRetry {
             inspector.removeCaptureAvailableListener(listener)
+            ViewUtils.showToast(applicationContext, R.string.error_active_window_root_unavailable)
         }
     }
 
@@ -147,14 +151,9 @@ open class AutoJs(appContext: Application) : AbstractAutoJs(appContext) {
 
         /* Activities. */
 
-        listOf(
-            ActivityShortForm.SETTINGS, ActivityShortForm.PREFERENCES, ActivityShortForm.PREF,
-            ActivityShortForm.DOCUMENTATION, ActivityShortForm.DOC, ActivityShortForm.DOCS,
-            ActivityShortForm.HOMEPAGE, ActivityShortForm.HOME,
-            ActivityShortForm.CONSOLE, ActivityShortForm.LOG,
-            ActivityShortForm.ABOUT,
-            ActivityShortForm.BUILD,
-        ).forEach { putProperty(it.fullName, it.classType) }
+        // Only the short forms with a page in this flavor (docs/inrt-slim/ROADMAP.md D6).
+        // zh-CN: 只放入在本风味中有页面的简称 (docs/inrt-slim/ROADMAP.md D6).
+        ActivityShortForm.entries.forEach { form -> ActivityShortForms.targetOf(form)?.let { putProperty(form.fullName, it) } }
 
         /* Broadcasts. */
 

@@ -2,7 +2,7 @@ package org.autojs.autojs.util;
 
 import androidx.annotation.NonNull;
 import com.stericson.RootShell.RootShell;
-import org.autojs.autojs.core.pref.Pref;
+import org.autojs.autojs.core.pref.keys.RunningKeys;
 import org.autojs.autojs6.R;
 
 import java.io.File;
@@ -34,7 +34,7 @@ public class RootUtils {
 
     public static void setRootMode(RootMode mode, boolean isWriteInfoPreference) {
         if (isWriteInfoPreference) {
-            Pref.setRootMode(mode);
+            RunningKeys.setRootMode(mode);
         } else {
             runtimeOverriddenRootMode = mode.key;
         }
@@ -46,7 +46,7 @@ public class RootUtils {
 
     public static RootMode getRootMode() {
         if (runtimeOverriddenRootMode.equals(RootMode.AUTO_DETECT.key)) {
-            return Pref.getRootMode();
+            return RunningKeys.getRootMode();
         }
         return RootMode.getRootMode(runtimeOverriddenRootMode);
     }
@@ -118,7 +118,9 @@ public class RootUtils {
         return false;
     }
 
-    private static boolean getRootStateWithRootShell() {
+    // RootShell answers all callers from one shared shell: two first uses at once lose an answer until the caller times out.
+    // zh-CN: RootShell 的所有调用方共用一个 shell: 同时发生的两次首次使用会丢失一个应答, 调用方只能等到超时.
+    private static synchronized boolean getRootStateWithRootShell() {
         try {
             return RootShell.isRootAvailable();
         } catch (Exception e) {

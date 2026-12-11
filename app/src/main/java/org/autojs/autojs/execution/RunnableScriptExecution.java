@@ -1,8 +1,11 @@
 package org.autojs.autojs.execution;
 
 import android.util.Log;
+import androidx.annotation.Nullable;
+import org.autojs.autojs.core.plugin.typescript.TypeScriptPreparation;
 import org.autojs.autojs.engine.ScriptEngine;
 import org.autojs.autojs.engine.ScriptEngineManager;
+import org.autojs.autojs.engine.compile.CompileSupport;
 import org.autojs.autojs.lang.ThreadCompat;
 import org.autojs.autojs.runtime.exception.ScriptInterruptedException;
 import org.autojs.autojs.script.ScriptSource;
@@ -14,6 +17,7 @@ public class RunnableScriptExecution extends ScriptExecution.AbstractScriptExecu
 
     private static final String TAG = "RunnableJSExecution";
     private ScriptEngine<? extends ScriptSource> mScriptEngine;
+    private ScriptSource mExecutionSource;
     private final ScriptEngineManager mScriptEngineManager;
 
     public RunnableScriptExecution(ScriptEngineManager manager, ScriptExecutionTask task) {
@@ -28,8 +32,35 @@ public class RunnableScriptExecution extends ScriptExecution.AbstractScriptExecu
     }
 
     public Object execute() {
-        mScriptEngine = mScriptEngineManager.createEngineOfSourceOrThrow(getSource(), getId());
-        mScriptEngine.setTag(ExecutionConfig.tag, getConfig());
+        try {
+            boolean typeScriptPreparation = TypeScriptPreparation.requiresPreparation(getSource());
+            long compileStartedAt = android.os.SystemClock.elapsedRealtime();
+            // TypeScript is compiled by the compilation support of the app flavor; a packaged app throws here (P6.13, D39).
+            // zh-CN: TypeScript 由 app 风味的编译支持编译; 打包应用在这里抛出异常 (P6.13, D39).
+            mExecutionSource = CompileSupport.getDelegate().prepare(
+                    mScriptEngineManager.getAndroidContext(),
+                    getSource()
+            );
+            long prepareMs = android.os.SystemClock.elapsedRealtime() - compileStartedAt;
+            getConfig().nodeTypeScriptPrepareMs = prepareMs;
+            long engineCreateStartedAt = android.os.SystemClock.elapsedRealtime();
+            mScriptEngine = mScriptEngineManager.createEngineOfSourceOrThrow(mExecutionSource, getId());
+            mScriptEngine.setTag(ExecutionConfig.tag, getConfig());
+            if (typeScriptPreparation) {
+                CompileSupport.getDelegate().reportPreparation(
+                        CompileSupport.PREPARATION_ENTRY_THREAD,
+                        prepareMs,
+                        android.os.SystemClock.elapsedRealtime() - engineCreateStartedAt,
+                        0L
+                );
+            }
+        } catch (Throwable e) {
+            if (mScriptEngine != null) {
+                mScriptEngine.destroy();
+            }
+            onException(mScriptEngine, e);
+            return null;
+        }
         return execute(mScriptEngine);
     }
 
@@ -53,7 +84,7 @@ public class RunnableScriptExecution extends ScriptExecution.AbstractScriptExecu
         }
     }
 
-    protected void onException(ScriptEngine<? extends ScriptSource> engine, Throwable e) {
+    protected void onException(@Nullable ScriptEngine<? extends ScriptSource> engine, Throwable e) {
         Log.w(TAG, "onException: engine = " + engine, e);
         getListener().onException(this, e);
     }
@@ -61,11 +92,12 @@ public class RunnableScriptExecution extends ScriptExecution.AbstractScriptExecu
     private void prepare(ScriptEngine<? extends ScriptSource> engine) {
         engine.setTag(ScriptEngine.TAG_WORKING_DIRECTORY, getConfig().getWorkingDirectory());
         engine.setTag(ScriptEngine.TAG_ENV_PATH, getConfig().getEnvPath());
+        engine.setTag(ScriptEngine.TAG_SOURCE, getExecutionSource());
         engine.init();
     }
 
     protected Object doExecution(ScriptEngine<? extends ScriptSource> engine) {
-        engine.setTag(ScriptEngine.TAG_SOURCE, getSource());
+        engine.setTag(ScriptEngine.TAG_SOURCE, getExecutionSource());
         getListener().onStart(this);
         Object result = null;
         long delay = getConfig().getDelay();
@@ -75,7 +107,7 @@ public class RunnableScriptExecution extends ScriptExecution.AbstractScriptExecu
         }
         long interval = getConfig().getInterval();
         sleep(delay);
-        ScriptSource source = getSource();
+        ScriptSource source = getExecutionSource();
         for (int i = 0; i < times; i++) {
             result = execute(engine, source);
             sleep(interval);
@@ -97,6 +129,10 @@ public class RunnableScriptExecution extends ScriptExecution.AbstractScriptExecu
         } catch (InterruptedException e) {
             throw new ScriptInterruptedException();
         }
+    }
+
+    protected ScriptSource getExecutionSource() {
+        return mExecutionSource == null ? getSource() : mExecutionSource;
     }
 
     @Override

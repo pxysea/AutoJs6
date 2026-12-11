@@ -17,6 +17,8 @@ import org.autojs.autojs.execution.ExecutionConfig
 import org.autojs.autojs.pio.PFiles.copyAssetDir
 import org.autojs.autojs.pio.PFiles.deleteRecursively
 import org.autojs.autojs.rhino.TopLevelScope
+import org.autojs.autojs.runtime.resource.RuntimeResourceScope
+import org.autojs.autojs.runtime.resource.RuntimeResourceScope.Stage
 import org.autojs.autojs6.R
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -26,17 +28,29 @@ import java.util.concurrent.ConcurrentHashMap
  * Transformed by SuperMonster003 on Apr 2, 2024.
  */
 // @Reference to Auto.js Pro 9.3.11 by SuperMonster003 on Apr 2, 2024.
-class Plugins(private val context: Context, private val runtime: PluginRuntime) {
+class Plugins(
+    private val context: Context,
+    private val runtime: PluginRuntime,
+    private val resourceScope: RuntimeResourceScope? = null,
+) {
 
     private val mPluginCacheDir = File(context.cacheDir, "plugin-scripts/")
 
     private val mPlugins = ConcurrentHashMap<String, Plugin>()
 
+    // Connections passed to bindService, unbound when the script exits (docs/memory/ROADMAP.md H8).
+    // zh-CN: 传给 bindService 的连接, 在脚本结束时解绑 (docs/memory/ROADMAP.md H8).
+    private val mBoundPlugins: MutableSet<Plugin> = ConcurrentHashMap.newKeySet()
+
+    init {
+        resourceScope?.own(Stage.PLUGINS, "plugins.unbindAll") { unbindAll() }
+    }
+
     fun load(packageName: String): Plugin {
         mPlugins[packageName]?.let { return it }
 
         if (!PluginEnableStore.isEnabled(context, packageName, defaultEnabled = true)) {
-            throw PluginLoadException(context.getString(R.string.error_plugin_is_not_enabled_in_plugin_center, packageName))
+            throw PluginLoadException(PluginEnableStore.notEnabledMessage(context, packageName))
         }
         if (!PluginTrustManager.isAuthorized(context, packageName)) {
             throw PluginLoadException(context.getString(R.string.error_plugin_is_not_authorized_in_plugin_center, packageName))
@@ -66,6 +80,10 @@ class Plugins(private val context: Context, private val runtime: PluginRuntime) 
         val componentName = plugin.componentName ?: return
         if (plugin.pkg.installed) {
             val intent = Intent().apply { setComponent(componentName) }
+            // A connection must be unbound even if bindService returns false.
+            // zh-CN: 即使 bindService 返回 false, 连接也需要解绑.
+            mBoundPlugins.add(plugin)
+            resourceScope?.track(plugin, "plugin service ${componentName.packageName}")
             context.applicationContext.bindService(intent, plugin, Context.BIND_AUTO_CREATE)
         } else {
             val service = UnsupportedConnection().asBinder()
@@ -79,6 +97,20 @@ class Plugins(private val context: Context, private val runtime: PluginRuntime) 
 
     fun clear() {
         deleteRecursively(mPluginCacheDir)
+    }
+
+    /**
+     * Unbinds the plugin services bound by this script when it exits (docs/memory/ROADMAP.md H8). Until a connection is
+     * unbound, the system keeps it, together with the plugin instance and the script runtime the plugin was loaded for.
+     * zh-CN: 脚本结束时解绑本脚本绑定的插件服务 (docs/memory/ROADMAP.md H8). 连接解绑之前, 系统会一直持有它, 连同插件实例及其加载时所属的脚本运行时.
+     */
+    fun unbindAll() {
+        mPlugins.clear()
+        val bound = mBoundPlugins.toList()
+        mBoundPlugins.clear()
+        bound.forEach { plugin ->
+            runCatching { context.applicationContext.unbindService(plugin) }
+        }
     }
 
     private fun loadInstalledPackage(packageName: String) = try {

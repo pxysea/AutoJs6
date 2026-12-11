@@ -19,9 +19,11 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import ezy.assist.compat.SettingsCompat;
+import org.autojs.autojs.deviceid.AndroidIdReader;
 import org.autojs.autojs.pio.PFiles;
 import org.autojs.autojs.pio.UncheckedIOException;
 import org.autojs.autojs.runtime.ScriptRuntime;
+import org.autojs.autojs.runtime.api.modules.sysprops.SystemProperties;
 import org.autojs.autojs.util.DeviceUtils;
 import org.autojs.autojs.util.RomUtils;
 import org.autojs.autojs.util.RomUtils.Brand;
@@ -49,6 +51,18 @@ public class Device {
     private static int getHeight() {
         return ScreenMetrics.getDeviceScreenHeight();
     }
+
+    /**
+     * The static screen size fields of Auto.js 4's {@code com.stardust.autojs.runtime.api.Device}, kept because that
+     * class name resolves to this class through {@link org.autojs.autojs.rhino.StardustClassAliases} (roadmap P7.3);
+     * refreshed whenever a runtime creates its {@code device} object.
+     * zh-CN: Auto.js 4 {@code com.stardust.autojs.runtime.api.Device} 的静态屏幕尺寸字段, 因该类名经
+     * {@link org.autojs.autojs.rhino.StardustClassAliases} 解析到本类而保留 (roadmap P7.3); 每次运行时创建 {@code device}
+     * 对象时刷新.
+     */
+    public static int width = getWidth();
+
+    public static int height = getHeight();
 
     public static final String buildId = Build.DISPLAY;
 
@@ -84,6 +98,11 @@ public class Device {
 
     public static final String codename = Build.VERSION.CODENAME;
 
+    private static final String PROPERTY_PRODUCT_MARKET_NAME = "ro.product.marketname";
+    private static final String PROPERTY_SONY_MARKET_NAME = "ro.semc.product.name";
+    private static final String PROPERTY_MARKETING_NAME = "ro.config.marketing_name";
+    private static final String PROPERTY_PRODUCT_MODEL = "ro.product.model";
+
     public static String serial;
     public static String imei;
     private final static Vibrator sVibrator = ScriptRuntime.getApplicationContext().getSystemService(Vibrator.class);
@@ -94,10 +113,13 @@ public class Device {
 
     private final Context mContext;
     private PowerManager.WakeLock mWakeLock;
+    private volatile AudioManager mAudioManager;
     private int mWakeLockFlag;
 
     public Device(Context context) {
         mContext = context;
+        width = getWidth();
+        height = getHeight();
         manufacturers = new Manufacturers();
         roms = RomUtils.INSTANCE;
         brands = Brand.INSTANCE;
@@ -115,9 +137,12 @@ public class Device {
         return serial;
     }
 
-    @SuppressLint("HardwareIds")
     public String getAndroidId() {
-        return Settings.Secure.getString(mContext.getContentResolver(), Settings.Secure.ANDROID_ID);
+        return getAndroidId(false);
+    }
+
+    public String getAndroidId(boolean useSystemId) {
+        return AndroidIdReader.getAndroidId(mContext, useSystemId);
     }
 
     public int getBrightness() throws Settings.SettingNotFoundException {
@@ -138,52 +163,83 @@ public class Device {
         Settings.System.putInt(mContext.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, b);
     }
 
+    /**
+     * The AudioManager of the context. AudioManager binds its event handler to the Looper of the thread that first obtains it
+     * from a context, and the application context keeps that instance for the lifetime of the process; obtained first on a script
+     * thread, it kept that thread and its whole ScriptRuntime reachable (docs/memory/ROADMAP.md H22). On a thread with its own
+     * Looper the instance is therefore first obtained on a helper thread without one, which binds the handler to the main Looper.
+     * zh-CN: 该 Context 的 AudioManager. AudioManager 把事件 Handler 绑定到最先从 Context 取得它的线程的 Looper 上, 而应用 Context 会在进程生命周期内一直保留该实例;
+     * 若最先在脚本线程上取得, 就会让该线程及其整个 ScriptRuntime 一直可达 (docs/memory/ROADMAP.md H22). 因此在自带 Looper 的线程上, 先在不带 Looper 的辅助线程上取得该实例, 使 Handler 绑定到主 Looper.
+     */
+    private AudioManager getAudioManager() {
+        AudioManager cached = mAudioManager;
+        if (cached != null) {
+            return cached;
+        }
+        Looper looper = Looper.myLooper();
+        if (looper == null || looper == Looper.getMainLooper()) {
+            return mAudioManager = getSystemService(Context.AUDIO_SERVICE);
+        }
+        AudioManager[] result = new AudioManager[1];
+        Thread thread = new Thread(() -> {
+            try {
+                result[0] = getSystemService(Context.AUDIO_SERVICE);
+            } catch (RuntimeException ignored) {
+                /* Falls back to the calling thread below. */
+            }
+        }, "AudioManager-Init");
+        thread.start();
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return mAudioManager = result[0] != null ? result[0] : getSystemService(Context.AUDIO_SERVICE);
+    }
+
     public int getMusicVolume() {
-        return ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .getStreamVolume(AudioManager.STREAM_MUSIC);
+        return getAudioManager().getStreamVolume(AudioManager.STREAM_MUSIC);
     }
 
     public int getNotificationVolume() {
-        return ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+        return getAudioManager().getStreamVolume(AudioManager.STREAM_NOTIFICATION);
     }
 
     public int getAlarmVolume() {
-        return ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .getStreamVolume(AudioManager.STREAM_ALARM);
+        return getAudioManager().getStreamVolume(AudioManager.STREAM_ALARM);
     }
 
     public int getMusicMaxVolume() {
-        return ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        return getAudioManager().getStreamMaxVolume(AudioManager.STREAM_MUSIC);
     }
 
     public int getNotificationMaxVolume() {
-        return ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION);
+        return getAudioManager().getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION);
     }
 
     public int getAlarmMaxVolume() {
-        return ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .getStreamMaxVolume(AudioManager.STREAM_ALARM);
+        return getAudioManager().getStreamMaxVolume(AudioManager.STREAM_ALARM);
     }
 
     public void setMusicVolume(int i) {
         ensureWriteSettingsPermission();
-        ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .setStreamVolume(AudioManager.STREAM_MUSIC, i, 0);
+        getAudioManager().setStreamVolume(AudioManager.STREAM_MUSIC, i, 0);
     }
 
     public void setAlarmVolume(int i) {
         ensureWriteSettingsPermission();
-        ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .setStreamVolume(AudioManager.STREAM_ALARM, i, 0);
+        getAudioManager().setStreamVolume(AudioManager.STREAM_ALARM, i, 0);
     }
 
     public void setNotificationVolume(int i) {
         ensureWriteSettingsPermission();
-        ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
-                .setStreamVolume(AudioManager.STREAM_NOTIFICATION, i, 0);
+        getAudioManager().setStreamVolume(AudioManager.STREAM_NOTIFICATION, i, 0);
     }
 
     public float getBattery() {
@@ -459,6 +515,23 @@ public class Device {
                '}';
     }
 
+    @NonNull
+    public String getMarketName() {
+        String[] propKeys = new String[]{
+                PROPERTY_PRODUCT_MARKET_NAME,
+                PROPERTY_SONY_MARKET_NAME,
+                PROPERTY_MARKETING_NAME,
+                PROPERTY_PRODUCT_MODEL,
+        };
+        for (String key : propKeys) {
+            String value = SystemProperties.get(key);
+            if (value != null && !value.trim().isEmpty()) {
+                return value;
+            }
+        }
+        return model;
+    }
+
     private Display getDefaultDisplay() {
         return ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay();
     }
@@ -470,7 +543,7 @@ public class Device {
     public class Manufacturers {
 
         private boolean is(String manufacturer) {
-            return manufacturer.equalsIgnoreCase(Build.MANUFACTURER);
+            return manufacturer.trim().equalsIgnoreCase(Build.MANUFACTURER);
         }
 
         /**

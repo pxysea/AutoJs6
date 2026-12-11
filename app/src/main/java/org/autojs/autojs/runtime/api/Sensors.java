@@ -8,14 +8,15 @@ import androidx.annotation.NonNull;
 
 import org.autojs.autojs.core.eventloop.EventEmitter;
 import org.autojs.autojs.core.looper.Loopers;
-import org.autojs.autojs.core.pref.Language;
 import org.autojs.autojs.runtime.ScriptBridges;
 import org.autojs.autojs.runtime.ScriptRuntime;
+import org.autojs.autojs.runtime.resource.RuntimeResourceScope.Stage;
 import org.autojs.autojs.tool.MapBuilder;
 
 import java.lang.reflect.Field;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -57,6 +58,7 @@ public class Sensors extends EventEmitter implements Loopers.LooperQuitHandler {
         mNoOpSensorEventEmitter = new SensorEventEmitter(this, scriptRuntime.bridges);
         mScriptRuntime = scriptRuntime;
         scriptRuntime.loopers.addLooperQuitHandler(this);
+        scriptRuntime.resourceScope.own(Stage.SENSORS, "sensors.unregisterAll", this::unregisterAll);
     }
 
     public static class Delay {
@@ -115,7 +117,7 @@ public class Sensors extends EventEmitter implements Loopers.LooperQuitHandler {
     }
 
     public Sensor getSensor(String sensorName) {
-        sensorName = sensorName.toUpperCase();
+        sensorName = sensorName.toUpperCase(Locale.ROOT);
         Integer type = SENSORS.get(sensorName);
         type = type == null ? getSensorTypeByReflect(sensorName) : type;
         return type == null ? null : mSensorManager.getDefaultSensor(type);
@@ -123,7 +125,7 @@ public class Sensors extends EventEmitter implements Loopers.LooperQuitHandler {
 
     private Integer getSensorTypeByReflect(String sensorName) {
         try {
-            Field field = Sensor.class.getField("TYPE_" + sensorName.toUpperCase(Language.getPrefLanguage().getLocale()));
+            Field field = Sensor.class.getField("TYPE_" + sensorName.toUpperCase(Locale.ROOT));
             return (Integer) field.get(null);
         } catch (Exception e) {
             return null;

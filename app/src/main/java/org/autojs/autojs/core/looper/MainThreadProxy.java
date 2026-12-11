@@ -4,7 +4,7 @@ import androidx.annotation.NonNull;
 
 import org.autojs.autojs.runtime.ScriptRuntime;
 import org.autojs.autojs.lang.ThreadCompat;
-import org.mozilla.javascript.BaseFunction;
+import org.mozilla.javascript.Callable;
 
 import java.util.Map;
 
@@ -21,7 +21,7 @@ public class MainThreadProxy {
         mRuntime = runtime;
     }
 
-    public double setTimeout(BaseFunction callback, long delay, Object... args) {
+    public double setTimeout(Callable callback, long delay, Object... args) {
         return getMainTimer().setTimeout(callback, delay, args);
     }
 
@@ -33,7 +33,7 @@ public class MainThreadProxy {
         return getMainTimer().clearTimeout(id);
     }
 
-    public double setInterval(BaseFunction callback, long interval, Object... args) {
+    public double setInterval(Callable callback, long interval, Object... args) {
         return getMainTimer().setInterval(callback, interval, args);
     }
 
@@ -41,7 +41,7 @@ public class MainThreadProxy {
         return getMainTimer().clearInterval(id);
     }
 
-    public double setImmediate(BaseFunction listener, Object... args) {
+    public double setImmediate(Callable listener, Object... args) {
         return getMainTimer().setImmediate(listener, args);
     }
 

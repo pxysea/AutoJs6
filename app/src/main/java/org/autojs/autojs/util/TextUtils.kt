@@ -3,32 +3,48 @@ package org.autojs.autojs.util
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import com.vladsch.flexmark.html2md.converter.FlexmarkHtmlConverter
-import org.commonmark.ext.heading.anchor.HeadingAnchorExtension
-import org.commonmark.parser.Parser
-import org.commonmark.renderer.html.HtmlRenderer
 
 object TextUtils {
 
-    private val mMarkdownParser by lazy {
-        Parser.builder().build()
-    }
+    // The six helpers of Auto.js 4's com.stardust.util.TextUtils, kept because that class name resolves to this object
+    // through StardustClassAliases (roadmap P7.3). Unlike the Auto.js 4 copies, the String fast paths honour fromIndex.
+    // zh-CN: Auto.js 4 com.stardust.util.TextUtils 的 6 个方法, 因该类名经 StardustClassAliases 解析到本对象而保留
+    // (roadmap P7.3). 与 Auto.js 4 的副本不同, String 快速路径同样遵守 fromIndex.
 
-    private val mHtmlRender by lazy {
-        HtmlRenderer.builder()
-            .extensions(setOf(HeadingAnchorExtension.Builder().build()))
-            .build()
-    }
+    @JvmStatic
+    fun join(delimiter: CharSequence, vararg tokens: Any?): String = android.text.TextUtils.join(delimiter, tokens)
 
-    private val mHtmlParser by lazy {
-        FlexmarkHtmlConverter.builder().build()
+    @JvmStatic
+    fun toEmptyIfNull(message: String?): String = message ?: ""
+
+    @JvmStatic
+    fun indexOf(text: CharSequence, ch: Char, fromIndex: Int): Int = when (text) {
+        is String -> text.indexOf(ch, fromIndex)
+        else -> android.text.TextUtils.indexOf(text, ch, fromIndex)
     }
 
     @JvmStatic
-    fun markdownToHtml(markdown: String): String = mMarkdownParser.parse(markdown).let { mHtmlRender.render(it) }
+    fun lastIndexOf(text: CharSequence, ch: Char, fromIndex: Int): Int = when (text) {
+        is String -> text.lastIndexOf(ch, fromIndex)
+        else -> android.text.TextUtils.lastIndexOf(text, ch, fromIndex)
+    }
 
     @JvmStatic
-    fun htmlToMarkdown(html: String): String = mHtmlParser.convert(html)
+    fun indexOf(source: CharSequence, target: CharSequence, fromIndex: Int): Int = when {
+        source is String && target is String -> source.indexOf(target, fromIndex)
+        else -> android.text.TextUtils.indexOf(source, target, fromIndex)
+    }
+
+    @JvmStatic
+    fun lastIndexOf(source: CharSequence, target: CharSequence, fromIndex: Int): Int {
+        if (source is String && target is String) return source.lastIndexOf(target, fromIndex)
+        var index = minOf(fromIndex, source.length - target.length)
+        while (index >= 0) {
+            if (android.text.TextUtils.regionMatches(source, index, target, 0, target.length)) return index
+            index--
+        }
+        return -1
+    }
 
     @JvmStatic
     @JvmOverloads

@@ -121,15 +121,36 @@ public abstract class AbstractShell {
     }
 
     public AbstractShell(Context context, boolean isExecWithRoot) {
+        this(context, isExecWithRoot, true);
+    }
+
+    /**
+     * With {@code initialize} false, {@link #init(String)} is not called: the subclass starts its process itself.
+     * zh-CN: {@code initialize} 为 false 时不调用 {@link #init(String)}: 由子类自行启动进程.
+     */
+    protected AbstractShell(Context context, boolean isExecWithRoot, boolean initialize) {
         mContext = context;
         mIsExecWithRoot = isExecWithRoot;
         if (context != null) {
             mTouchDevice = RootAutomatorEngine.getTouchDeviceId(context);
         }
-        init(isExecWithRoot ? COMMAND_SU : COMMAND_SH);
+        if (initialize) {
+            init(isExecWithRoot ? COMMAND_SU : COMMAND_SH);
+        }
     }
 
     public boolean isExecWithRoot() {
+        return mIsExecWithRoot;
+    }
+
+    /**
+     * Same as {@link #isExecWithRoot()} under the name Auto.js 4 used; kept because
+     * {@code com.stardust.autojs.runtime.api.AbstractShell} resolves to this class through
+     * {@link org.autojs.autojs.rhino.StardustClassAliases} (roadmap P7.3).
+     * zh-CN: 与 {@link #isExecWithRoot()} 相同, 保留 Auto.js 4 的方法名; 该 com.stardust 类名经
+     * {@link org.autojs.autojs.rhino.StardustClassAliases} 解析到本类 (roadmap P7.3).
+     */
+    public boolean isRoot() {
         return mIsExecWithRoot;
     }
 

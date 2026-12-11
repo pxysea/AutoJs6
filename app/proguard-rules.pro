@@ -54,15 +54,10 @@
 -keep class org.autojs.autojs.core.automator.** { *; }
 -keep class org.autojs.autojs.** { *; }
 
--keep class com.stardust.automator.** { *; }
--keep class com.stardust.autojs.** { *; }
--dontwarn com.stardust.**
-
 -keepattributes *Annotation*,SourceFile,LineNumberTable
 
 -keepclassmembers class ** {
     @org.autojs.autojs.annotation.ScriptInterface <methods>;
-    @com.stardust.autojs.annotation.ScriptInterface <methods>;
 }
 
 # Event bus
@@ -149,6 +144,10 @@
 # Toaster
 
 -keep class com.hjq.toast.** {*;}
+# Launched by app_process for a read-only Root ECM query; its class and entry-point names are fixed.
+-keep class org.autojs.autojs.core.accessibility.control.RestrictedSettingsEcmProbe {
+    public static void main(java.lang.String[]);
+}
 
 -keep class com.google.mlkit.common.internal.** {*;}
 -keep class com.google.mlkit.vision.barcode.** {*;}

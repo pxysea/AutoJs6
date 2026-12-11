@@ -5,10 +5,10 @@ import org.autojs.autojs.runtime.ScriptBridges;
 import org.autojs.autojs.runtime.exception.ScriptException;
 import org.autojs.autojs6.R;
 import org.mozilla.javascript.BaseFunction;
+import org.mozilla.javascript.Callable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.TooManyListenersException;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -20,10 +20,19 @@ public class EventEmitter {
     public static class ListenerWrapper {
         public boolean isOnce;
         public BaseFunction listener;
+        public Callable callable;
 
-        public ListenerWrapper(BaseFunction listener, boolean isOnce) {
-            this.listener = listener;
+        public ListenerWrapper(Callable listener, boolean isOnce) {
+            this.listener = listener instanceof BaseFunction ? (BaseFunction) listener : null;
+            this.callable = listener;
             this.isOnce = isOnce;
+        }
+
+        private Callable getCallable() {
+            if (callable instanceof BaseFunction) {
+                return listener;
+            }
+            return listener != null ? listener : callable;
         }
     }
 
@@ -36,7 +45,7 @@ public class EventEmitter {
             }
         }
 
-        public void add(BaseFunction listener, boolean isOnce, Object[] stickyArgs) {
+        public void add(Callable listener, boolean isOnce, Object[] stickyArgs) {
             if (stickyArgs != null) {
                 if (mTimer != null) {
                     mTimer.setImmediate(listener, stickyArgs);
@@ -56,24 +65,24 @@ public class EventEmitter {
         }
 
         public void emit(Object[] args) {
-            Iterator<ListenerWrapper> iterator = listeners.iterator();
-            int index = 0;
-            while (iterator.hasNext()) {
-                ListenerWrapper listenerWrapper = iterator.next();
-                BaseFunction listener = listenerWrapper.listener;
+            for (ListenerWrapper listenerWrapper : listeners) {
+                if (listenerWrapper.isOnce && !listeners.remove(listenerWrapper)) {
+                    // Remove by identity before invocation. This keeps multiple once listeners,
+                    // recursive emits, and throwing listeners from observing stale registrations.
+                    continue;
+                }
+                Callable listener = listenerWrapper.getCallable();
                 if (listener instanceof IListener) {
                     ((IListener) listener).onEvent(args);
                 } else {
                     if (mTimer != null) {
-                        mTimer.setImmediate(listenerWrapper.listener, args);
+                        mTimer.setImmediate(listener, args);
                     } else {
-                        mBridges.call(listenerWrapper.listener, EventEmitter.this, args);
+                        // A listener may suspend here (ScriptBridges#callListener); the next one runs meanwhile.
+                        // zh-CN: 监听器可以在此挂起 (ScriptBridges#callListener), 其间下一个监听器照常运行.
+                        mBridges.callListener(listener, EventEmitter.this, args);
                     }
                 }
-                if (listenerWrapper.isOnce) {
-                    listeners.remove(index);
-                }
-                ++index;
             }
         }
 
@@ -81,14 +90,14 @@ public class EventEmitter {
             return listeners.isEmpty();
         }
 
-        public void prepend(BaseFunction listener, boolean isOnce) {
+        public void prepend(Callable listener, boolean isOnce) {
             ensureListenersNotAtLimit();
             listeners.add(0, new ListenerWrapper(listener, isOnce));
         }
 
-        public boolean remove(BaseFunction listener) {
+        public boolean remove(Callable listener) {
             for (ListenerWrapper wrapper : listeners) {
-                if (wrapper.listener == listener) {
+                if (wrapper.getCallable() == listener) {
                     listeners.remove(wrapper);
                     return true;
                 }
@@ -99,7 +108,7 @@ public class EventEmitter {
         public Object[] toArray() {
             ArrayList<Object> listenerList = new ArrayList<>(listeners.size());
             for (ListenerWrapper wrapper : listeners) {
-                listenerList.add(wrapper.listener);
+                listenerList.add(wrapper.getCallable());
             }
             return listenerList.toArray(new Object[0]);
         }
@@ -130,7 +139,7 @@ public class EventEmitter {
         return listeners;
     }
 
-    public EventEmitter addListener(String eventName, BaseFunction listener) {
+    public EventEmitter addListener(String eventName, Callable listener) {
         return on(eventName, listener);
     }
 
@@ -170,25 +179,25 @@ public class EventEmitter {
         return getListeners(eventName).toArray();
     }
 
-    public EventEmitter on(String eventName, BaseFunction listener) {
+    public EventEmitter on(String eventName, Callable listener) {
         getListeners(eventName).add(listener, false, mStickyEvents.get(eventName));
         emit("newListener", eventName, listener);
         return this;
     }
 
-    public EventEmitter once(String eventName, BaseFunction listener) {
+    public EventEmitter once(String eventName, Callable listener) {
         getListeners(eventName).add(listener, true, mStickyEvents.get(eventName));
         emit("newListener", eventName, listener);
         return this;
     }
 
-    public EventEmitter prependListener(String eventName, BaseFunction listener) {
+    public EventEmitter prependListener(String eventName, Callable listener) {
         getListeners(eventName).prepend(listener, false);
         emit("newListener", eventName, listener);
         return this;
     }
 
-    public EventEmitter prependOnceListener(String eventName, BaseFunction listener) {
+    public EventEmitter prependOnceListener(String eventName, Callable listener) {
         getListeners(eventName).prepend(listener, true);
         emit("newListener", eventName, listener);
         return this;
@@ -199,7 +208,7 @@ public class EventEmitter {
             String eventName = entry.getKey();
             Listeners listeners = entry.getValue();
             for (ListenerWrapper wrapper : listeners.listeners) {
-                emit("removeListener", eventName, wrapper.listener);
+                emit("removeListener", eventName, wrapper.getCallable());
             }
         }
         mListenersMap.clear();
@@ -210,13 +219,13 @@ public class EventEmitter {
         Listeners listeners = mListenersMap.remove(eventName);
         if (listeners != null) {
             for (ListenerWrapper wrapper : listeners.listeners) {
-                emit("removeListener", eventName, wrapper.listener);
+                emit("removeListener", eventName, wrapper.getCallable());
             }
         }
         return this;
     }
 
-    public EventEmitter removeListener(String eventName, BaseFunction listener) {
+    public EventEmitter removeListener(String eventName, Callable listener) {
         Listeners listeners = mListenersMap.get(eventName);
         if (listeners != null && listeners.remove(listener)) {
             emit("removeListener", eventName, listener);

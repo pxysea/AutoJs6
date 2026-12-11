@@ -1,11 +1,20 @@
 {
   "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "autojs6": {
+    "node": {
+      "permissions": [
+        "network"
+      ]
+    }
+  },
   "dependencies": {
     "cheerio": "^1.1.2",
     "domhandler": "^5.0.3",
     "dotenv": "^17.2.2",
     "node-fetch": "^3.3.2",
-    "puppeteer": "^24.29.0",
     "string-width": "^8.1.0",
     "strip-ansi": "^7.1.2"
   },

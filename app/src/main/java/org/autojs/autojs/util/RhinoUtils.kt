@@ -29,10 +29,13 @@ import org.mozilla.javascript.Callable
 import org.mozilla.javascript.ConsString
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.ContinuationPending
-import org.mozilla.javascript.ImporterTopLevel
+import org.mozilla.javascript.ContinuationTopCall
+import org.mozilla.javascript.LambdaConstructor
+import org.mozilla.javascript.LambdaFunction
 import org.mozilla.javascript.NativeArray
 import org.mozilla.javascript.NativeDate
 import org.mozilla.javascript.NativeJSON
+import org.mozilla.javascript.NativeJavaMethod
 import org.mozilla.javascript.NativeObject
 import org.mozilla.javascript.ScriptRuntime.emptyArgs
 import org.mozilla.javascript.ScriptRuntime.setBuiltinProtoAndParent
@@ -46,20 +49,26 @@ import org.mozilla.javascript.ScriptableObject.DONTENUM
 import org.mozilla.javascript.ScriptableObject.NOT_FOUND
 import org.mozilla.javascript.ScriptableObject.ensureScriptable
 import org.mozilla.javascript.ScriptableObject.ensureScriptableObject
+import org.mozilla.javascript.SerializableCallable
+import org.mozilla.javascript.SerializableConstructable
 import org.mozilla.javascript.Symbol
 import org.mozilla.javascript.TopLevel
 import org.mozilla.javascript.Undefined
+import org.mozilla.javascript.VarScope
+import org.mozilla.javascript.WithScope
 import org.mozilla.javascript.Wrapper
 import org.mozilla.javascript.json.JsonParser
 import java.io.Serializable
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.math.BigInteger
+import java.util.IdentityHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import kotlin.math.floor
-import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 import kotlin.reflect.KClass
 import kotlin.reflect.KFunction
+import org.mozilla.javascript.Function as RhinoFunction
 import org.mozilla.javascript.ScriptRuntime as RhinoScriptRuntime
 
 @Suppress("unused")
@@ -102,22 +111,68 @@ object RhinoUtils {
     val UNDEFINED = Undefined.instance as Undefined
 
     @JvmStatic
-    fun Context.getOrCreateStandardObjects(): ScriptableObject {
+    fun Context.getOrCreateStandardObjects(): TopLevel {
         // Cache standard objects per Context to avoid repeated initStandardObjects().
         // zh-CN: 按 Context 缓存标准对象, 避免重复调用 initStandardObjects().
-        val cached = this.getThreadLocal(STANDARD_OBJECTS_KEY) as? ScriptableObject
+        val cached = getRegisteredStandardObjects()
         if (cached != null) return cached
-        return this.initStandardObjects().also { created ->
-            this.putThreadLocal(STANDARD_OBJECTS_KEY, created)
+        return TopLevelScope().also { created ->
+            created.initStandardObjects(this, false)
+            registerStandardObjects(created)
         }
     }
 
     @JvmStatic
-    val standardObjects: ScriptableObject by lazy {
+    fun Context.registerStandardObjects(scope: TopLevel) {
+        putThreadLocal(STANDARD_OBJECTS_KEY, scope)
+    }
+
+    /** Drops the standard objects [registerStandardObjects] put in this Context (the engine that registered them has ended). */
+    @JvmStatic
+    fun Context.unregisterStandardObjects() {
+        removeThreadLocal(STANDARD_OBJECTS_KEY)
+    }
+
+    private fun Context.getRegisteredStandardObjects(): TopLevel? =
+        getThreadLocal(STANDARD_OBJECTS_KEY) as? TopLevel
+
+    @JvmStatic
+    fun Context.getCurrentTopCallScopeOrDefault(): VarScope = when {
+        RhinoScriptRuntime.hasTopCall(this) -> RhinoScriptRuntime.getTopCallScope(this)
+        else -> getRegisteredStandardObjects() ?: standardObjects
+    }
+
+    @JvmStatic
+    fun Context.getCurrentTopCallScopeOrFallback(): VarScope = when {
+        RhinoScriptRuntime.hasTopCall(this) -> RhinoScriptRuntime.getTopCallScope(this)
+        else -> getRegisteredStandardObjects() ?: standardObjects
+    }
+
+    @JvmStatic
+    val standardObjects: TopLevel by lazy {
         // Create a global singleton standard objects as a low-fidelity fallback.
         // zh-CN: 创建全局单例标准对象, 用作低保真兜底.
+        // Always in a Context of its own: never inside the Context of the script that asks first, so that nothing of that
+        // script (its engine binding, WrapFactory, interrupt state) takes part in it (docs/memory/ROADMAP.md appendix C Q11).
+        // zh-CN: 总在单独的 Context 中创建, 不在首次请求它的脚本的 Context 内创建, 使该脚本的任何状态 (引擎绑定, WrapFactory, 中断状态)
+        // 都不参与其中 (docs/memory/ROADMAP.md 附录 C Q11).
+        when (Context.getCurrentContext()) {
+            null -> createStandardObjects()
+            else -> FutureTask(::createStandardObjects).let { task ->
+                Thread(task, "RhinoStandardObjects").start()
+                try {
+                    task.get()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
+            }
+        }
+    }
+
+    private fun createStandardObjects(): TopLevel {
+        val cx = Context.enter()
         try {
-            Context.enter().getOrCreateStandardObjects()
+            return TopLevelScope().apply { initStandardObjects(cx, false) }
         } finally {
             Context.exit()
         }
@@ -135,10 +190,26 @@ object RhinoUtils {
 
     @JvmStatic
     val functionPrototype: Scriptable by lazy {
-        standardObjects["Function"].let {
+        standardObjects.prop("Function").let {
             if (it is Scriptable) it["prototype"] as? Scriptable else null
         } ?: throw IllegalStateException("Failed to get object: Function.prototype")
     }
+
+    @JvmStatic
+    fun getTopLevelScope(scope: Scriptable): TopLevel =
+        ScriptableObject.getTopLevelScope(getDeclarationScope(scope))
+
+    @JvmStatic
+    fun getObjectPrototype(scope: Scriptable): Scriptable =
+        ScriptableObject.getObjectPrototype(getDeclarationScope(scope))
+
+    @JvmStatic
+    fun getArrayPrototype(scope: Scriptable): Scriptable =
+        ScriptableObject.getArrayPrototype(getDeclarationScope(scope))
+
+    @JvmStatic
+    fun getFunctionPrototype(scope: Scriptable): Scriptable =
+        ScriptableObject.getFunctionPrototype(getDeclarationScope(scope))
 
     @JvmStatic
     fun callToStringFunction(o: Scriptable): String =
@@ -153,8 +224,8 @@ object RhinoUtils {
     fun callFunction(obj: Scriptable, name: String, paramsToFunction: Array<Any?>): Any? {
         val property = obj.prop(name)
         if (property == NOT_FOUND) throw IllegalArgumentException("Property $name not found on $obj")
-        if (property !is BaseFunction) throw IllegalArgumentException("Property $name on $obj must be a BaseFunction instead of ${property.jsBrief()}")
-        return callFunction(property, obj, obj, paramsToFunction)
+        if (property !is Callable) throw IllegalArgumentException("Property $name on $obj must be callable instead of ${property.jsBrief()}")
+        return callFunction(null, property, getDeclarationScope(obj), obj, paramsToFunction)
     }
 
     @JvmStatic
@@ -162,49 +233,106 @@ object RhinoUtils {
     fun callFunction(scriptRuntime: ScriptRuntime, obj: Scriptable, name: String, paramsToFunction: Array<Any?>): Any? {
         val property = obj.prop(name)
         if (property == NOT_FOUND) throw IllegalArgumentException("Property $name not found on $obj")
-        if (property !is BaseFunction) throw IllegalArgumentException("Property $name on $obj must be a BaseFunction instead of ${property.jsBrief()}")
-        return callFunction(scriptRuntime, property, obj, obj, paramsToFunction)
+        if (property !is Callable) throw IllegalArgumentException("Property $name on $obj must be callable instead of ${property.jsBrief()}")
+        return callFunction(scriptRuntime, property, getDeclarationScope(obj), obj, paramsToFunction)
     }
 
     @JvmStatic
     @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
-    fun callFunction(func: BaseFunction, paramsToFunction: Array<Any?>): Any? =
-        callFunction(func, null, paramsToFunction)
+    fun callFunction(scriptRuntime: ScriptRuntime, scope: VarScope, name: String, paramsToFunction: Array<Any?>): Any? {
+        val obj = ScriptableObject.getTopLevelScope(scope).globalThis
+        return callFunction(scriptRuntime, obj, name, paramsToFunction)
+    }
 
     @JvmStatic
     @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
-    fun callFunction(scriptRuntime: ScriptRuntime, func: BaseFunction, paramsToFunction: Array<Any?>): Any? =
-        callFunction(scriptRuntime, func, null, paramsToFunction)
+    fun callFunction(func: Callable, paramsToFunction: Array<Any?>): Any? =
+        callFunction(func, null as VarScope?, paramsToFunction)
 
     @JvmStatic
     @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
-    fun callFunction(func: BaseFunction, scope: Scriptable?, args: Array<Any?>): Any? =
-        callFunction(func, scope, scope, args)
+    fun callFunction(scriptRuntime: ScriptRuntime, func: Callable, paramsToFunction: Array<Any?>): Any? =
+        callFunction(scriptRuntime, func, null as VarScope?, paramsToFunction)
 
     @JvmStatic
     @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
-    fun callFunction(scriptRuntime: ScriptRuntime, func: BaseFunction, scope: Scriptable?, args: Array<Any?>): Any? =
-        callFunction(scriptRuntime, func, scope, scope, args)
+    fun callFunction(func: Callable, scope: Scriptable?, args: Array<Any?>): Any? =
+        callFunction(func, scope?.let { getDeclarationScope(it) }, scope, args)
 
     @JvmStatic
     @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
-    fun callFunction(func: BaseFunction, scope: Scriptable?, thisObj: Scriptable?, args: Array<Any?>): Any? =
+    fun callFunction(scriptRuntime: ScriptRuntime, func: Callable, scope: Scriptable?, args: Array<Any?>): Any? =
+        callFunction(scriptRuntime, func, scope?.let { getDeclarationScope(it) }, scope, args)
+
+    @JvmStatic
+    @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
+    fun callFunction(func: Callable, scope: VarScope?, args: Array<Any?>): Any? =
+        callFunction(func, scope, Undefined.SCRIPTABLE_UNDEFINED, args)
+
+    @JvmStatic
+    @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
+    fun callFunction(scriptRuntime: ScriptRuntime, func: Callable, scope: VarScope?, args: Array<Any?>): Any? =
+        callFunction(scriptRuntime, func, scope, Undefined.SCRIPTABLE_UNDEFINED, args)
+
+    @JvmStatic
+    @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
+    fun callFunction(func: Callable, scope: Scriptable?, thisObj: Scriptable?, args: Array<Any?>): Any? =
+        callFunction(null, func, scope?.let { getDeclarationScope(it) }, thisObj, args)
+
+    @JvmStatic
+    @Throws(NoSuchMethodException::class, InvocationTargetException::class, IllegalAccessException::class)
+    fun callFunction(func: Callable, scope: VarScope?, thisObj: Scriptable?, args: Array<Any?>): Any? =
         callFunction(null, func, scope, thisObj, args)
 
     @JvmStatic
-    fun callFunction(scriptRuntime: ScriptRuntime?, func: BaseFunction, scope: Scriptable?, thisObj: Scriptable?, args: Array<Any?>): Any? = withRhinoContext(scriptRuntime) { cx ->
+    fun callFunction(scriptRuntime: ScriptRuntime?, func: Callable, scope: Scriptable?, thisObj: Scriptable?, args: Array<Any?>): Any? =
+        callFunction(scriptRuntime, func, scope?.let { getDeclarationScope(it) }, thisObj, args)
+
+    @JvmStatic
+    fun callFunction(scriptRuntime: ScriptRuntime?, func: Callable, scope: VarScope?, thisObj: Scriptable?, args: Array<Any?>): Any? =
+        callFunction(scriptRuntime, func, scope, thisObj, args, asCoroutine = false)
+
+    /**
+     * Like [callFunction], but when no script code runs on this thread and [func] is an interpreted script function, it is
+     * called as the top of a coroutine ([ContinuationTopCall]): it may suspend (`promise.await()`, `continuation.delay` and so
+     * on), and the call then returns undefined while the coroutine waits to be resumed (docs/augment/ROADMAP.md Q23).
+     *
+     * zh-CN: 与 [callFunction] 相同, 但当前线程上没有脚本代码运行且 [func] 是解释执行的脚本函数时, 把它作为协程的顶层调用 ([ContinuationTopCall]):
+     * 它可以挂起 (`promise.await()`, `continuation.delay` 等), 此时本调用返回 undefined, 协程等待之后恢复 (docs/augment/ROADMAP.md Q23).
+     */
+    @JvmStatic
+    fun callFunctionAsCoroutine(scriptRuntime: ScriptRuntime?, func: Callable, scope: VarScope?, thisObj: Scriptable?, args: Array<Any?>): Any? =
+        callFunction(scriptRuntime, func, scope, thisObj, args, asCoroutine = true)
+
+    private fun callFunction(
+        scriptRuntime: ScriptRuntime?,
+        func: Callable,
+        scope: VarScope?,
+        thisObj: Scriptable?,
+        args: Array<Any?>,
+        asCoroutine: Boolean,
+    ): Any? = withRhinoContext(scriptRuntime) { cx ->
         try {
             // Prefer an existing scope to avoid repeatedly creating standard objects.
             // zh-CN: 优先使用已有的作用域, 避免反复创建标准对象.
+            val declarationScope = (func as? RhinoFunction)?.declarationScope
             val niceScope = when {
                 scope != null -> scope
-                func.parentScope != null -> func.parentScope
+                declarationScope != null -> declarationScope
                 scriptRuntime != null -> scriptRuntime.topLevelScope
-                else -> ImporterTopLevel(cx)
+                else -> cx.getOrCreateStandardObjects()
             }
+            val niceThisObj = thisObj ?: Undefined.SCRIPTABLE_UNDEFINED
             when {
-                RhinoScriptRuntime.hasTopCall(cx) -> func.call(cx, niceScope, thisObj, args)
-                else -> RhinoScriptRuntime.doTopCall(func, cx, niceScope, thisObj, args, false)
+                RhinoScriptRuntime.hasTopCall(cx) -> func.call(cx, niceScope, niceThisObj, args)
+                asCoroutine && ContinuationTopCall.canCall(cx, func) -> try {
+                    ContinuationTopCall.call(cx, func, niceScope, niceThisObj, args)
+                } catch (_: ContinuationPending) {
+                    // Suspended: the coroutine is captured and is resumed later.
+                    // zh-CN: 已挂起: 协程已被捕获, 稍后恢复.
+                    Undefined.instance
+                }
+                else -> RhinoScriptRuntime.doTopCall(func, cx, niceScope, niceThisObj, args, false)
             }
         } catch (e: InterruptedException) {
             throw ScriptInterruptedException(e)
@@ -228,7 +356,7 @@ object RhinoUtils {
     }
 
     @JvmStatic
-    fun constructFunction(ctor: BaseFunction, scope: TopLevelScope, args: Array<Any?>): Scriptable = withRhinoContext { cx ->
+    fun constructFunction(ctor: RhinoFunction, scope: TopLevelScope, args: Array<Any?>): Scriptable = withRhinoContext { cx ->
         ctor.construct(cx, scope, args)
     }
 
@@ -237,81 +365,279 @@ object RhinoUtils {
         funcName: String?,
         callFunc: Int,
         constructFunc: Int,
-    ) = object : InternalBaseFunction(funcName) {
+    ): BaseFunction = withFunctionCreationScope {
+        newBaseFunction(it, funcName, callFunc, constructFunc)
+    }
 
-        init {
-            checkFlagsConflict(callFunc, constructFunc)
+    @JvmStatic
+    fun newBaseFunction(
+        scope: VarScope,
+        funcName: String?,
+        callFunc: Int,
+        constructFunc: Int,
+    ): BaseFunction {
+        validateCallFlag(callFunc)
+        validateConstructFlag(constructFunc)
+        require(callFunc != NOT_CALLABLE || constructFunc != DEFAULT_CONSTRUCTOR) {
+            "BaseFunction ${funcName ?: "anonymous"} cannot have the flag \"NOT_CALLABLE\" simultaneously with the flag \"DEFAULT_CONSTRUCTOR\""
         }
-
-        override fun call(cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>): Any {
-            return super.callFlag(callFunc, cx, scope, thisObj, args)
+        val target = callableFromFlag(callFunc, funcName)
+        return when (constructFunc) {
+            NOT_CONSTRUCTABLE -> newLambdaFunction(scope, funcName, target)
+            DEFAULT_CONSTRUCTOR -> newLambdaConstructor(scope, funcName, target, defaultConstructorTarget(target))
+            else -> error("Unreachable construct flag: $constructFunc")
         }
-
-        override fun construct(cx: Context?, scope: Scriptable?, args: Array<out Any?>): Scriptable {
-            return super.constructFlag(constructFunc, cx, scope, args)
-        }
-
-    }.apply { init() }
+    }
 
     @JvmStatic
     fun newBaseFunction(
         funcName: String?,
         callFunc: Int,
         constructFunc: ((args: Array<out Any?>) -> Any?)?,
-    ) = object : InternalBaseFunction(funcName) {
+    ): BaseFunction = withFunctionCreationScope {
+        newBaseFunction(it, funcName, callFunc, constructFunc)
+    }
 
-        override fun call(cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>): Any {
-            return super.callFlag(callFunc, cx, scope, thisObj, args)
+    @JvmStatic
+    fun newBaseFunction(
+        scope: VarScope,
+        funcName: String?,
+        callFunc: Int,
+        constructFunc: ((args: Array<out Any?>) -> Any?)?,
+    ): BaseFunction {
+        validateCallFlag(callFunc)
+        val target = callableFromFlag(callFunc, funcName)
+        val targetConstructor = constructorTarget(funcName, constructFunc, target)
+        return when (callFunc) {
+            NOT_CALLABLE -> newLambdaConstructor(scope, funcName, targetConstructor)
+            DEFAULT_CALLER -> newLambdaConstructor(scope, funcName, target, targetConstructor)
+            else -> error("Unreachable call flag: $callFunc")
         }
-
-        override fun construct(cx: Context?, scope: Scriptable?, args: Array<out Any?>): Scriptable {
-            return super.constructFunc(constructFunc, cx, scope, args)
-        }
-
-    }.apply { init() }
+    }
 
     @JvmStatic
     fun newBaseFunction(
         funcName: String?,
         callFunc: ((args: Array<out Any?>) -> Any?)?,
         constructFunc: Int,
-    ) = object : InternalBaseFunction(funcName) {
+    ): BaseFunction = withFunctionCreationScope {
+        newBaseFunction(it, funcName, callFunc, constructFunc)
+    }
 
-        override fun call(cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>): Any? {
-            return super.callFunc(callFunc, cx, scope, thisObj, args)
+    @JvmStatic
+    fun newBaseFunction(
+        scope: VarScope,
+        funcName: String?,
+        callFunc: ((args: Array<out Any?>) -> Any?)?,
+        constructFunc: Int,
+    ): BaseFunction {
+        validateConstructFlag(constructFunc)
+        val target = callable(callFunc)
+        return when (constructFunc) {
+            NOT_CONSTRUCTABLE -> newLambdaFunction(scope, funcName, target)
+            DEFAULT_CONSTRUCTOR -> newLambdaConstructor(scope, funcName, target, defaultConstructorTarget(target))
+            else -> error("Unreachable construct flag: $constructFunc")
         }
-
-        override fun construct(cx: Context?, scope: Scriptable?, args: Array<out Any?>): Scriptable {
-            return super.constructFlag(constructFunc, cx, scope, args)
-        }
-
-    }.apply { init() }
+    }
 
     @JvmStatic
     fun newBaseFunction(
         funcName: String?,
         callFunc: ((args: Array<out Any?>) -> Any?)?,
         constructFunc: ((args: Array<out Any?>) -> Any?)?,
-    ) = object : InternalBaseFunction(funcName) {
-
-        override fun call(cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>): Any? {
-            return super.callFunc(callFunc, cx, scope, thisObj, args)
-        }
-
-        override fun construct(cx: Context?, scope: Scriptable?, args: Array<out Any?>): Scriptable {
-            return super.constructFunc(constructFunc, cx, scope, args)
-        }
-
-    }.apply { init() }
+    ): BaseFunction = withFunctionCreationScope {
+        newBaseFunction(it, funcName, callFunc, constructFunc)
+    }
 
     @JvmStatic
-    fun newObject(scope: Scriptable) = newNativeObject().also {
-        setBuiltinProtoAndParent(it, scope, TopLevel.Builtins.Object)
+    fun newBaseFunction(
+        scope: VarScope,
+        funcName: String?,
+        callFunc: ((args: Array<out Any?>) -> Any?)?,
+        constructFunc: ((args: Array<out Any?>) -> Any?)?,
+    ): BaseFunction {
+        val target = callable(callFunc)
+        return newLambdaConstructor(scope, funcName, target, constructorTarget(funcName, constructFunc, target))
+    }
+
+    private fun <R> withFunctionCreationScope(block: (VarScope) -> R): R =
+        withRhinoContext { cx -> block(cx.getCurrentTopCallScopeOrDefault()) }
+
+    private fun newLambdaFunction(scope: VarScope, funcName: String?, target: SerializableCallable): BaseFunction =
+        withRhinoContext {
+            LambdaFunction(scope, funcName ?: "anonymous", 0, target, false)
+        }
+
+    private fun newLambdaConstructor(
+        scope: VarScope,
+        funcName: String?,
+        target: SerializableCallable,
+        targetConstructor: SerializableConstructable,
+    ): BaseFunction = withRhinoContext {
+        LambdaConstructor(scope, funcName ?: "anonymous", 0, target, targetConstructor)
+    }
+
+    private fun newLambdaConstructor(
+        scope: VarScope,
+        funcName: String?,
+        targetConstructor: SerializableConstructable,
+    ): BaseFunction = withRhinoContext {
+        LambdaConstructor(scope, funcName ?: "anonymous", 0, LambdaConstructor.CONSTRUCTOR_NEW, targetConstructor)
+    }
+
+    private fun callable(callFunc: ((args: Array<out Any?>) -> Any?)?): SerializableCallable {
+        if (callFunc == null) return undefinedCallable()
+        return SerializableCallable { _, _, _, args -> callFunc.invoke(args) }
+    }
+
+    private fun callableFromFlag(callFunc: Int, funcName: String?): SerializableCallable = when (callFunc) {
+        NOT_CALLABLE -> SerializableCallable { _, _, _, _ ->
+            throw RuntimeException("Function ${funcName ?: "anonymous"} is unable to be invoked as a function")
+        }
+        DEFAULT_CALLER -> undefinedCallable()
+        else -> throw IllegalArgumentException("Unknown flag $callFunc for argument callFunc of RhinoUtils.newBaseFunction")
+    }
+
+    private fun undefinedCallable(): SerializableCallable =
+        SerializableCallable { _, _, _, _ -> UNDEFINED }
+
+    private fun defaultConstructorTarget(target: SerializableCallable): SerializableConstructable =
+        SerializableConstructable { cx, nt, scope, args ->
+            when (val result = target.call(cx, scope, Undefined.SCRIPTABLE_UNDEFINED, args)) {
+                is Scriptable -> result
+                else -> NativeObject()
+            }
+        }
+
+    private fun constructorTarget(
+        funcName: String?,
+        constructFunc: ((args: Array<out Any?>) -> Any?)?,
+        fallbackTarget: SerializableCallable,
+    ): SerializableConstructable = SerializableConstructable { cx, nt, scope, args ->
+        val result = if (constructFunc == null) DEFAULT_CONSTRUCTOR else constructFunc.invoke(args)
+        when (result) {
+            DEFAULT_CONSTRUCTOR -> defaultConstructorTarget(fallbackTarget).construct(cx, nt, scope, args)
+            is Int -> throw IllegalArgumentException("Unknown flag $result for constructor function ${funcName ?: "anonymous"}")
+            is Scriptable -> result
+            else -> throw IllegalArgumentException(
+                "Result of constructor for ${funcName ?: "anonymous"} must be a Rhino Scriptable instead of ${result.jsBrief()}",
+            )
+        }
+    }
+
+    private fun validateCallFlag(callFunc: Int) {
+        require(callFunc == NOT_CALLABLE || callFunc == DEFAULT_CALLER) {
+            "Unknown flag $callFunc for argument callFunc of RhinoUtils.newBaseFunction"
+        }
+    }
+
+    private fun validateConstructFlag(constructFunc: Int) {
+        require(constructFunc == NOT_CONSTRUCTABLE || constructFunc == DEFAULT_CONSTRUCTOR) {
+            "Unknown flag $constructFunc for argument constructFunc of RhinoUtils.newBaseFunction"
+        }
+    }
+
+    @JvmStatic
+    fun newObject(scope: VarScope) = newNativeObject(scope)
+
+    @JvmStatic
+    fun newObject(scope: Scriptable): NativeObject {
+        return newObject(getDeclarationScope(scope))
+    }
+
+    @JvmStatic
+    fun getDeclarationScope(scope: Scriptable): VarScope {
+        var candidate: Scriptable? = scope
+        while (candidate != null) {
+            if (candidate is VarScope) {
+                return candidate
+            }
+            candidate.parentScope?.let { return it }
+            candidate = candidate.prototype
+        }
+        return standardObjects
+    }
+
+    /**
+     * Creates a scope equivalent to `with (obj) { ... }`:
+     * names resolve on [obj] (including its prototype chain) before falling back to [parentScope].
+     *
+     * Since Rhino separated [VarScope] from [Scriptable], a plain object can no longer serve
+     * as an evaluation scope by itself, and [getDeclarationScope] only yields its parent scope,
+     * which drops the object itself.
+     *
+     * zh-CN: 创建等价于 `with (obj) { ... }` 的作用域: 名称先在 [obj] (含原型链) 上解析, 再回退到 [parentScope].
+     *
+     * Rhino 将 [VarScope] 与 [Scriptable] 分离后, 普通对象无法再直接作为求值作用域,
+     * 而 [getDeclarationScope] 只会得到其父作用域, 对象本身会被丢弃.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun newWithScope(obj: Scriptable, parentScope: VarScope = getDeclarationScope(obj)): VarScope = WithScope(parentScope, obj)
+
+    @JvmStatic
+    fun getDeclarationScopeOrDefault(vararg scopes: Scriptable?): VarScope {
+        scopes.forEach { scope ->
+            if (scope != null) return getDeclarationScope(scope)
+        }
+        return standardObjects
+    }
+
+    @JvmStatic
+    fun Context.getDeclarationScopeOrDefault(vararg scopes: Scriptable?): VarScope {
+        scopes.forEach { scope ->
+            if (scope != null) return getDeclarationScope(scope)
+        }
+        return getOrCreateStandardObjects()
+    }
+
+    @JvmStatic
+    fun defineFunctionProperties(
+        target: ScriptableObject,
+        names: Array<String>,
+        clazz: Class<*>,
+        attributes: Int,
+    ) {
+        defineFunctionProperties(getDeclarationScope(target), target, names, clazz, attributes)
+    }
+
+    @JvmStatic
+    fun defineFunctionProperties(
+        scope: VarScope,
+        target: ScriptableObject,
+        names: Array<String>,
+        clazz: Class<*>,
+        attributes: Int,
+    ) {
+        target.defineFunctionProperties(scope, names, clazz, attributes)
+    }
+
+    @JvmStatic
+    @Suppress("DEPRECATION")
+    fun newNativeJavaMethod(scope: VarScope, method: Method, name: String): NativeJavaMethod =
+        NativeJavaMethod(scope, method, name)
+
+    /**
+     * Invokes [method] for a script call and throws what the method throws as Rhino's own Java members do
+     * ([Context.throwAsScriptRuntimeEx]): a Rhino exception as is, any other exception wrapped so that script `catch`
+     * blocks catch it (`JavaException`, with `javaException`). An [InvocationTargetException] reaching the interpreter
+     * makes it fail with a ClassCastException, past the script's try / catch (api-coverage Q116).
+     *
+     * zh-CN: 为脚本调用反射执行 [method], 其抛出的异常按 Rhino 自身 Java 成员的方式抛出 ([Context.throwAsScriptRuntimeEx]):
+     * Rhino 异常原样抛出, 其他异常经包装后可被脚本的 `catch` 捕获 (`JavaException`, 带 `javaException`).
+     * [InvocationTargetException] 直接到达解释器时, 解释器会以 ClassCastException 失败, 越过脚本的 try / catch (api-coverage Q116).
+     */
+    @JvmStatic
+    fun invokeForScript(method: Method, receiver: Any?, vararg args: Any?): Any? = try {
+        method.invoke(receiver, *args)
+    } catch (e: InvocationTargetException) {
+        throw Context.throwAsScriptRuntimeEx(e)
     }
 
     @JvmStatic
     fun wrap(o: Any?): Any = withRhinoContext { cx ->
-        cx.wrapFactory.wrap(cx, ImporterTopLevel(cx), o, o?.let { it::class.java })
+        val scope = cx.getOrCreateStandardObjects()
+        cx.wrapFactory.wrap(cx, scope, o, o?.let { it::class.java })
     }
 
     @JvmStatic
@@ -326,9 +652,52 @@ object RhinoUtils {
     }
 
     @JvmStatic
+    fun toJsValue(scope: VarScope, value: Any?): Any? = withRhinoContext { cx ->
+        toJsValue(cx, scope, value, IdentityHashMap())
+    }
+
+    private fun toJsValue(
+        cx: Context,
+        scope: VarScope,
+        value: Any?,
+        seen: IdentityHashMap<Any, Scriptable>,
+    ): Any? = when (value) {
+        null -> null
+        is Scriptable, is String, is Number, is Boolean, is BigInteger, is Symbol, is Undefined -> value
+        is ConsString -> Context.toString(value)
+        is Unit -> UNDEFINED
+        NOT_FOUND -> UNDEFINED
+        is Array<*> -> seen[value] ?: (cx.newArray(scope, value.size) as NativeArray).also { result ->
+            seen[value] = result
+            value.forEachIndexed { index, item ->
+                result.put(index, result, toJsValue(cx, scope, item, seen))
+            }
+        }
+        is List<*> -> seen[value] ?: (cx.newArray(scope, value.size) as NativeArray).also { result ->
+            seen[value] = result
+            value.forEachIndexed { index, item ->
+                result.put(index, result, toJsValue(cx, scope, item, seen))
+            }
+        }
+        is Map<*, *> -> when {
+            value.keys.any { it !is String } -> Context.javaToJS(value, scope)
+            else -> seen[value] ?: newObject(scope).also { result ->
+                seen[value] = result
+                value.forEach { (key, item) ->
+                    result.put(key as String, result, toJsValue(cx, scope, item, seen))
+                }
+            }
+        }
+        else -> Context.javaToJS(value, scope)
+    }
+
+    @JvmStatic
     fun putExtraForIntent(intent: Intent, key: Any, value: Any?) {
         val k = Context.toString(key)
         when (value) {
+            // A ConsString is Serializable, but the receiving app cannot deserialize a Rhino class: hand it over as text.
+            // zh-CN: ConsString 虽可序列化, 但接收方应用无法反序列化 Rhino 的类: 按文本传递.
+            is ConsString -> intent.putExtra(k, value.toString())
             is Parcelable -> intent.putExtra(k, value)
             is Serializable -> intent.putExtra(k, value)
             is CharSequence -> intent.putExtra(k, value)
@@ -534,8 +903,8 @@ object RhinoUtils {
 
     @JvmStatic
     fun flatten(input: Any?): List<Any?> = when (input) {
-        is Collection<*> -> input.flatMap { flatten(it ?: return@flatMap emptyList()) }
-        is Array<*> -> input.flatMap { flatten(it ?: return@flatMap emptyList()) }
+        is Collection<*> -> input.flatMap { flatten(it) }
+        is Array<*> -> input.flatMap { flatten(it) }
         else -> listOf(input)
     }
 
@@ -597,9 +966,24 @@ object RhinoUtils {
 
     @JvmStatic
     @JvmOverloads
+    fun coerceCallable(o: Any?, def: Callable? = null): Callable = when {
+        !o.isJsNullish() -> {
+            require(o is Callable) { "Failed to coerce ${o.jsBrief()} into a JavaScript function" }
+            o
+        }
+        else -> {
+            require(!def.isJsNullish()) { "Failed to coerce nullish into a JavaScript function" }
+            def!!
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
     fun coerceRunnable(scriptRuntime: ScriptRuntime, o: Any?, def: Runnable? = null): Runnable = when {
         !o.isJsNullish() -> when (o) {
-            is BaseFunction -> Runnable { callFunction(scriptRuntime, o, arrayOf()) }
+            is Callable -> Runnable {
+                callFunction(scriptRuntime, o, scriptRuntime.topLevelScope, Undefined.SCRIPTABLE_UNDEFINED, emptyArray())
+            }
             is Runnable -> o
             else -> throw IllegalArgumentException("Failed to coerce ${o.jsBrief()} into a Runnable")
         }
@@ -647,11 +1031,41 @@ object RhinoUtils {
 
     @JvmStatic
     @JvmOverloads
-    fun coerceIntNumber(o: Any?, def: Number? = null) = coerceNumber(o, def).roundToInt()
+    fun coerceIntNumber(o: Any?, def: Number? = null): Int {
+        numberInput(o, def).let { if (it is Int) return it }
+        return coerceIntegralNumber(o, def, Int.MIN_VALUE.toDouble(), Int.MAX_VALUE.toDouble(), "Int").toInt()
+    }
 
     @JvmStatic
     @JvmOverloads
-    fun coerceLongNumber(o: Any?, def: Number? = null) = coerceNumber(o, def).roundToLong()
+    fun coerceLongNumber(o: Any?, def: Number? = null): Long {
+        numberInput(o, def).let { if (it is Long) return it }
+        return coerceIntegralNumber(o, def, MIN_LONG_VALUE_AS_DOUBLE, MAX_LONG_VALUE_AS_DOUBLE, "Long").toLong()
+    }
+
+    private fun numberInput(o: Any?, def: Number?): Any? = when {
+        !o.isJsNullish() -> o
+        !def.isJsNullish() -> def
+        else -> null
+    }
+
+    private fun coerceIntegralNumber(o: Any?, def: Number?, min: Double, max: Double, target: String): Double {
+        val number = coerceNumber(o, def)
+        require(!number.isNaN() && !number.isInfinite()) {
+            "Failed to coerce ${numberInput(o, def).jsBrief()} into a finite $target number"
+        }
+        val truncated = when {
+            number > 0.0 -> floor(number)
+            else -> kotlin.math.ceil(number)
+        }
+        require(truncated in min..max) {
+            "Failed to coerce ${numberInput(o, def).jsBrief()} into a $target number without overflow"
+        }
+        return truncated
+    }
+
+    private val MAX_LONG_VALUE_AS_DOUBLE = Double.fromBits(0x43dfffffffffffffL)
+    private val MIN_LONG_VALUE_AS_DOUBLE = Double.fromBits(-4332462841530417152L)
 
     @JvmStatic
     @JvmOverloads
@@ -664,36 +1078,46 @@ object RhinoUtils {
     @JvmStatic
     @JvmOverloads
     fun callPrototypeFunction(builtins: TopLevel.Builtins, funcName: String, thisObj: Scriptable, args: Array<Any?> = arrayOf()): Any? = withRhinoContext { cx ->
-        callPrototypeFunction(builtins, funcName, thisObj, ImporterTopLevel(cx), args)
+        callPrototypeFunction(builtins, funcName, thisObj, cx.getDeclarationScopeOrDefault(thisObj), args)
     }
 
     @JvmStatic
     @JvmOverloads
     fun callPrototypeFunction(className: String, funcName: String, thisObj: Scriptable, args: Array<Any?> = arrayOf()): Any? = withRhinoContext { cx ->
-        callPrototypeFunction(className, funcName, thisObj, ImporterTopLevel(cx), args)
+        callPrototypeFunction(className, funcName, thisObj, cx.getDeclarationScopeOrDefault(thisObj), args)
     }
 
     @JvmStatic
     @JvmOverloads
-    fun callPrototypeFunction(builtins: TopLevel.Builtins, funcName: String, thisObj: Scriptable, scope: Scriptable, args: Array<Any?> = arrayOf()): Any? = withRhinoContext { cx ->
-        val prototypeFunction = getPrototypeFunction(scope, builtins, funcName)
+    fun callPrototypeFunction(builtins: TopLevel.Builtins, funcName: String, thisObj: Scriptable, scope: VarScope, args: Array<Any?> = arrayOf()): Any? = withRhinoContext { cx ->
+        val prototypeFunction = getPrototypeCallable(scope, builtins, funcName)
         prototypeFunction.call(cx, scope, thisObj, args)
     }
 
     @JvmStatic
     @JvmOverloads
-    fun callPrototypeFunction(className: String, funcName: String, thisObj: Scriptable, scope: Scriptable, args: Array<Any?> = arrayOf()): Any? = withRhinoContext { cx ->
-        val prototypeFunction = getPrototypeFunction(scope, className, funcName)
+    fun callPrototypeFunction(className: String, funcName: String, thisObj: Scriptable, scope: VarScope, args: Array<Any?> = arrayOf()): Any? = withRhinoContext { cx ->
+        val prototypeFunction = getPrototypeCallable(scope, className, funcName)
         prototypeFunction.call(cx, scope, thisObj, args)
     }
 
     @JvmStatic
-    fun getPrototypeFunction(scope: Scriptable, builtins: TopLevel.Builtins, funcName: String) = TopLevel.getBuiltinPrototype(
+    fun getPrototypeCallable(scope: VarScope, builtins: TopLevel.Builtins, funcName: String) = TopLevel.getBuiltinPrototype(
+        ScriptableObject.getTopLevelScope(scope), builtins
+    ).prop(funcName) as Callable
+
+    @JvmStatic
+    fun getPrototypeCallable(scope: VarScope, className: String, funcName: String) = ScriptableObject.getClassPrototype(
+        scope, className
+    ).prop(funcName) as Callable
+
+    @JvmStatic
+    fun getPrototypeFunction(scope: VarScope, builtins: TopLevel.Builtins, funcName: String) = TopLevel.getBuiltinPrototype(
         ScriptableObject.getTopLevelScope(scope), builtins
     ).prop(funcName) as BaseFunction
 
     @JvmStatic
-    fun getPrototypeFunction(scope: Scriptable, className: String, funcName: String) = ScriptableObject.getClassPrototype(
+    fun getPrototypeFunction(scope: VarScope, className: String, funcName: String) = ScriptableObject.getClassPrototype(
         scope, className
     ).prop(funcName) as BaseFunction
 
@@ -723,7 +1147,7 @@ object RhinoUtils {
     @Suppress("UnnecessaryVariable")
     @JvmStatic
     fun js_object_assign(tar: Scriptable?, src: Scriptable?): Scriptable = withRhinoContext { cx ->
-        val topLevelScope = ImporterTopLevel(cx)
+        val topLevelScope = cx.getDeclarationScopeOrDefault(tar, src)
         val targetObj = when (tar != null) {
             true -> toObject(cx, topLevelScope, tar)
             else -> toObject(cx, topLevelScope, UNDEFINED)
@@ -753,7 +1177,7 @@ object RhinoUtils {
 
     @JvmStatic
     fun js_object_keys(arg: ScriptableObject): NativeArray = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
+        val topLevel = getDeclarationScope(arg)
         val obj = toObject(cx, topLevel, arg)
         val ids = obj.ids
         ids.indices.forEach { i -> ids[i] = toString(ids[i]) }
@@ -762,7 +1186,7 @@ object RhinoUtils {
 
     @JvmStatic
     fun js_object_values(arg: ScriptableObject): NativeArray = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
+        val topLevel = getDeclarationScope(arg)
         val obj = toObject(cx, topLevel, arg)
         var ids = obj.ids
         var j = 0
@@ -789,9 +1213,8 @@ object RhinoUtils {
     @JvmStatic
     @JvmOverloads
     fun js_object_create(o: Scriptable? = null, properties: ScriptableObject? = null): NativeObject = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
-        newNativeObject().also {
-            it.parentScope = topLevel
+        val topLevel = cx.getDeclarationScopeOrDefault(o, properties)
+        newNativeObject(topLevel).also {
             it.prototype = when (o) {
                 null -> null
                 else -> ensureScriptable(o)
@@ -804,7 +1227,7 @@ object RhinoUtils {
 
     @JvmStatic
     fun js_object_getPrototypeOf(o: Scriptable?): Scriptable? = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
+        val topLevel = cx.getDeclarationScopeOrDefault(o)
         NativeObject.getCompatibleObject(cx, topLevel, o).prototype
     }
 
@@ -817,6 +1240,7 @@ object RhinoUtils {
         return when {
             protoObj is Symbol -> throw typeErrorById("msg.arg.not.object", js_typeof(protoObj))
             o !is ScriptableObject -> o
+            o.prototype === protoObj -> o
             !o.isExtensible -> throw typeErrorById("msg.not.extensible")
             // cycle detection
             else -> {
@@ -840,31 +1264,28 @@ object RhinoUtils {
 
     @JvmStatic
     fun js_object_getOwnPropertyNames(o: Scriptable): NativeArray = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
+        val topLevel = getDeclarationScope(o)
         val obj = ensureScriptableObject(toObject(cx, topLevel, o))
-        // val ids = obj.getIds(true, false)
-        // ids.indices.forEach { i -> ids[i] = toString(ids[i]) }
-        // cx.newArray(topLevel, ids) as NativeArray
-        try {
-            val map = obj.startCompoundOp(false)
-            val ids = obj.getIds(map, true, false)
-            ids.indices.forEach { i -> ids[i] = toString(ids[i]) }
-            cx.newArray(topLevel, ids) as NativeArray
-        } catch (_: Exception) {
-            cx.newArray(topLevel, emptyArray()) as NativeArray
+        val map = obj.startCompoundOp(false)
+        val ids = try {
+            obj.getIds(map, true, false)
+        } finally {
+            map.close()
         }
+        ids.indices.forEach { i -> ids[i] = toString(ids[i]) }
+        cx.newArray(topLevel, ids) as NativeArray
     }
 
     @JvmStatic
-    fun js_object_getOwnPropertyDescriptor(value: ScriptableObject, key: Any): ScriptableObject = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
-        val obj = ensureScriptableObject(toObject(cx, topLevel, value))
-        obj.getOwnPropertyDescriptor(cx, key).toScriptableObject(topLevel)
+    fun js_object_getOwnPropertyDescriptor(value: ScriptableObject, key: Any): Any = withRhinoContext { cx ->
+        val scope = getDeclarationScope(value)
+        val obj = ensureScriptableObject(toObject(cx, scope, value))
+        obj.getOwnPropertyDescriptor(cx, key)?.toScriptableObject(scope) ?: UNDEFINED
     }
 
     @JvmStatic
-    fun js_function_bind(scope: Scriptable? = null, targetFunction: Callable, vararg args: Scriptable): BoundFunction = withRhinoContext { cx ->
-        val topLevel = scope ?: ImporterTopLevel(cx)
+    fun js_function_bind(scope: Scriptable? = null, targetFunction: Callable, vararg args: Any?): BoundFunction = withRhinoContext { cx ->
+        val topLevel = cx.getDeclarationScopeOrDefault(scope)
         val argc: Int = args.size
         val boundThis: Scriptable?
         val boundArgs: Array<Any?>
@@ -879,19 +1300,32 @@ object RhinoUtils {
                 boundArgs = emptyArgs
             }
         }
-        BoundFunction(cx, topLevel, targetFunction, boundThis, boundArgs)
+        when {
+            RhinoScriptRuntime.hasTopCall(cx) -> BoundFunction(cx, topLevel, targetFunction, boundThis, boundArgs)
+            else -> {
+                val global = ScriptableObject.getTopLevelScope(topLevel)
+                RhinoScriptRuntime.doTopCall(
+                    Callable { _, _, _, _ -> BoundFunction(cx, topLevel, targetFunction, boundThis, boundArgs) },
+                    cx,
+                    global,
+                    global.globalThis,
+                    emptyArgs,
+                    false,
+                ) as BoundFunction
+            }
+        }
     }
 
     @JvmStatic
     fun js_json_parse(text: String): Any? = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
+        val topLevel = cx.getOrCreateStandardObjects()
         JsonParser(cx, topLevel).parseValue(text)
     }
 
     @JvmStatic
     @JvmOverloads
     fun js_json_stringify(value: Any?, replacer: Any? = null, space: Any? = null): Any = withRhinoContext { cx ->
-        val topLevel = ImporterTopLevel(cx)
+        val topLevel = cx.getOrCreateStandardObjects()
         NativeJSON.stringify(cx, topLevel, value, replacer, space)
     }
 
@@ -910,8 +1344,14 @@ object RhinoUtils {
 
     @JvmStatic
     fun js_eval(scope: Scriptable, s: String): Any? = withRhinoContext { cx ->
+        val global = getTopLevelScope(scope)
+        RhinoScriptRuntime.evalSpecial(cx, global, global.globalThis, arrayOf(s), "eval code", 1)
+    }
+
+    @JvmStatic
+    fun js_eval(scope: VarScope, s: String): Any? = withRhinoContext { cx ->
         val global = ScriptableObject.getTopLevelScope(scope)
-        RhinoScriptRuntime.evalSpecial(cx, global, global, arrayOf(s), "eval code", 1)
+        RhinoScriptRuntime.evalSpecial(cx, global, global.globalThis, arrayOf(s), "eval code", 1)
     }
 
     @JvmStatic
@@ -968,18 +1408,6 @@ object RhinoUtils {
 
     fun now() = System.currentTimeMillis()
 
-    private fun parseConstructFunc(constructFunc: Int, funcName: String?): ((Array<out Any?>) -> Nothing)? = when (constructFunc) {
-        NOT_CONSTRUCTABLE -> { _: Array<out Any?> -> throw RuntimeException("Function ${funcName ?: "anonymous"} is unable to be invoked with \"new\" operator") }
-        DEFAULT_CONSTRUCTOR -> null
-        else -> throw IllegalArgumentException("Unknown flag $constructFunc for argument constructFunc of RhinoUtils.newBaseFunction")
-    }
-
-    private fun parseCallFunc(callFunc: Int, funcName: String?): ((Array<out Any?>) -> Nothing)? = when (callFunc) {
-        NOT_CALLABLE -> { _: Array<out Any?> -> throw RuntimeException("Function ${funcName ?: "anonymous"} is unable to be invoked as a function") }
-        DEFAULT_CALLER -> null
-        else -> throw IllegalArgumentException("Unknown flag $callFunc for argument callFunc of RhinoUtils.newBaseFunction")
-    }
-
     private fun isEnumerable(key: String, obj: Any): Boolean {
         return obj !is ScriptableObject || obj.getAttributes(key) and DONTENUM == 0
     }
@@ -988,18 +1416,22 @@ object RhinoUtils {
         return obj !is ScriptableObject || obj.getAttributes(index) and DONTENUM == 0
     }
 
-    internal fun initNewBaseFunction(baseFunction: BaseFunction) {
+    internal fun initNewBaseFunction(baseFunction: BaseFunction) = withFunctionCreationScope { scope ->
+        initNewBaseFunction(scope, baseFunction)
+    }
+
+    internal fun initNewBaseFunction(scope: VarScope, baseFunction: BaseFunction) = withRhinoContext { cx ->
         // @Caution by SuperMonster003 on Nov 9, 2024.
         //  ! This will cause severely memory leak.
         //  ! zh-CN: 这将导致严重的内存泄漏.
         //  # baseFunction.exportAsJSClass(BaseFunction.MAX_PROTOTYPE_ID, ImporterTopLevel(Context.getCurrentContext()), false)
 
-        baseFunction.prototype = functionPrototype
+        RhinoScriptRuntime.setFunctionProtoAndParent(baseFunction, cx, scope)
 
         val prototypeObject = baseFunction["prototype"]
         when {
             prototypeObject.isJsNullish() -> {
-                baseFunction.defineProp("prototype", newNativeObject().also { o ->
+                baseFunction.defineProp("prototype", newObject(scope).also { o ->
                     o.defineProp("constructor", baseFunction, DONTENUM)
                 }, DONTENUM)
             }
@@ -1010,42 +1442,62 @@ object RhinoUtils {
     }
 
     @JvmStatic
-    fun initNativeObjectPrototype(o: NativeObject): NativeObject {
-        return o.apply { prototype = objectPrototype }
+    fun initNativeObjectPrototype(o: NativeObject): NativeObject = withRhinoContext { cx ->
+        initNativeObjectPrototype(cx.getCurrentTopCallScopeOrFallback(), o)
     }
 
     @JvmStatic
-    fun initNativeArrayPrototype(a: NativeArray): NativeArray {
-        return a.apply { prototype = arrayPrototype }
+    fun initNativeObjectPrototype(scope: VarScope, o: NativeObject): NativeObject =
+        o.apply { setBuiltinProtoAndParent(this, scope, TopLevel.Builtins.Object) }
+
+    @JvmStatic
+    fun initNativeArrayPrototype(a: NativeArray): NativeArray = withRhinoContext { cx ->
+        initNativeArrayPrototype(cx.getCurrentTopCallScopeOrFallback(), a)
     }
+
+    @JvmStatic
+    fun initNativeArrayPrototype(scope: VarScope, a: NativeArray): NativeArray =
+        a.apply { setBuiltinProtoAndParent(this, scope, TopLevel.Builtins.Array) }
 
     @JvmStatic
     fun newNativeObject() = initNativeObjectPrototype(NativeObject())
+
+    @JvmStatic
+    fun newNativeObject(scope: VarScope) = initNativeObjectPrototype(scope, NativeObject())
 
     @JvmStatic
     @JvmOverloads
     fun newNativeArray(lengthArg: Long = 0) = initNativeArrayPrototype(NativeArray(lengthArg))
 
     @JvmStatic
+    @JvmOverloads
+    fun newNativeArray(scope: VarScope, lengthArg: Long = 0) =
+        initNativeArrayPrototype(scope, NativeArray(lengthArg))
+
+    @JvmStatic
     fun newNativeArray(array: Array<Any?>) = initNativeArrayPrototype(NativeArray(array))
+
+    @JvmStatic
+    fun newNativeArray(scope: VarScope, array: Array<Any?>) =
+        initNativeArrayPrototype(scope, NativeArray(array))
 
     @JvmStatic
     fun hashCodeOfScriptable(other: Any?): Int? {
         if (other !is Scriptable) return null
         val getClassFunc = other["getClass"]
-        if (getClassFunc is BaseFunction) {
-            val clazz = callFunction(getClassFunc, emptyArray()).jsUnwrapped()
+        if (getClassFunc is Callable) {
+            val clazz = callFunction(getClassFunc, other, other, emptyArray()).jsUnwrapped()
             if (clazz != UiObjectCollection::class.java) return null
         }
         val hashCodeFunc = other["hashCode"]
-        if (hashCodeFunc is BaseFunction) {
-            val hashCode = callFunction(hashCodeFunc, emptyArray()).jsUnwrapped()
+        if (hashCodeFunc is Callable) {
+            val hashCode = callFunction(hashCodeFunc, other, other, emptyArray()).jsUnwrapped()
             if (hashCode is Number) return hashCode.toInt()
         }
         return null
     }
 
-    fun handleAsyncOperation(scriptRuntime: ScriptRuntime, func: () -> Any?): NativeObject {
+    fun handleAsyncOperation(scriptRuntime: ScriptRuntime, func: () -> Any?): Scriptable {
         return handleAsyncOperation(scriptRuntime, func) { it }
     }
 
@@ -1053,8 +1505,23 @@ object RhinoUtils {
         scriptRuntime: ScriptRuntime,
         operation: () -> T,
         uiMapper: (T) -> Any?,
-    ): NativeObject {
+    ): Scriptable {
         val promiseAdapter = ScriptPromiseAdapter()
+        val uiHandler = Handler(Looper.getMainLooper())
+
+        // The operation keeps the script running, and a Promise of its own would not (Rhino-For-AutoJs6 appendix C Q7). The token
+        // goes one message after the settlement, which is when its reactions have reached the thread of an awaiting function.
+        // zh-CN: 操作期间脚本保持运行, Promise 本身不保活 (Rhino-For-AutoJs6 附录 C Q7). 令牌在落定之后的下一条消息释放, 此时反应已到达 await 所在线程.
+        val waitToken = Looper.myLooper()?.let { scriptRuntime.loopers.waitWhenIdleToken() }
+        val settling = { settle: () -> Unit ->
+            Runnable {
+                try {
+                    settle()
+                } finally {
+                    uiHandler.post { waitToken?.release() }
+                }
+            }
+        }
 
         // Use Android Thread directly to avoid coupling with JS threads/loopers here.
         // zh-CN: 直接使用 Android Thread, 避免在此处与 JS 线程/Looper 机制强耦合.
@@ -1066,7 +1533,7 @@ object RhinoUtils {
 
                 // Resolve on UI thread so that UI scripts can safely touch `ui.*` in then().
                 // zh-CN: 在 UI 线程 resolve, 让 UI 脚本在 then() 中可安全操作 `ui.*`.
-                Handler(Looper.getMainLooper()).post {
+                uiHandler.post(settling {
                     try {
                         // Map result on UI thread (e.g. wrap Java objects into Rhino objects).
                         // zh-CN: 在 UI 线程映射结果 (例如将 Java 对象包装为 Rhino 对象).
@@ -1075,19 +1542,17 @@ object RhinoUtils {
                     } catch (t: Throwable) {
                         promiseAdapter.reject(t)
                     }
-                }
+                })
             } catch (t: Throwable) {
                 // Reject on UI thread for consistent callback threading.
                 // zh-CN: 在 UI 线程 reject, 保持回调线程一致性.
-                Handler(Looper.getMainLooper()).post {
-                    promiseAdapter.reject(t)
-                }
+                uiHandler.post(settling { promiseAdapter.reject(t) })
             }
         }.start()
 
         // Convert ScriptPromiseAdapter into a JavaScript Promise.
         // zh-CN: 将 ScriptPromiseAdapter 转换为 JavaScript Promise.
-        return callFunction(scriptRuntime, scriptRuntime.js_ResultAdapter, "promise", arrayOf(promiseAdapter)) as NativeObject
+        return callFunction(scriptRuntime, scriptRuntime.js_ResultAdapter, "promise", arrayOf(promiseAdapter)) as Scriptable
     }
 
     @JvmStatic
@@ -1105,33 +1570,37 @@ object RhinoUtils {
 
         internal fun init() = initNewBaseFunction(this)
 
-        internal fun callFunc(callFunc: ((args: Array<out Any?>) -> Any?)?, cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>): Any? {
+        internal fun callFunc(callFunc: ((args: Array<out Any?>) -> Any?)?, cx: Context?, scope: VarScope?, thisObj: Scriptable?, args: Array<out Any?>): Any? {
             return when (callFunc) {
-                null -> super.call(cx, scope ?: ImporterTopLevel(cx), thisObj, args)
+                null -> super.call(cx, Undefined.instance, scope ?: cx?.getOrCreateStandardObjects() ?: standardObjects, thisObj, args)
                 else -> callFunc.invoke(args)
             }
         }
 
-        internal fun constructFunc(constructFunc: ((args: Array<out Any?>) -> Any?)?, cx: Context?, scope: Scriptable?, args: Array<out Any?>): Scriptable {
+        internal fun constructFunc(constructFunc: ((args: Array<out Any?>) -> Any?)?, cx: Context?, scope: VarScope?, args: Array<out Any?>): Scriptable {
+            val niceScope = scope ?: parentScope ?: cx?.getOrCreateStandardObjects() ?: standardObjects
             return when (constructFunc) {
-                null -> super.construct(cx, scope ?: ImporterTopLevel(cx), args)
+                null -> super.construct(cx, this, niceScope, args)
                 else -> when (val result = constructFunc.invoke(args)) {
                     is Int -> constructFlag(result, cx, scope, args)
                     else -> result.also {
                         require(it is Scriptable) { "Result of constructor for ${getFunctionName()} must be a Rhino Scriptable instead of ${it.jsBrief()}" }
                     } as Scriptable
                 }
-            }.also { it.prototype = prototype }
+            }.also {
+                it.prototype = getClassPrototype()
+                it.parentScope = niceScope
+            }
         }
 
-        internal fun callFlag(flag: Int, cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>) = when (flag) {
-            DEFAULT_CALLER -> super.call(cx, scope ?: ImporterTopLevel(cx), thisObj, args)
+        internal fun callFlag(flag: Int, cx: Context?, scope: VarScope?, thisObj: Scriptable?, args: Array<out Any?>): Any? = when (flag) {
+            DEFAULT_CALLER -> super.call(cx, Undefined.instance, scope ?: cx?.getOrCreateStandardObjects() ?: standardObjects, thisObj, args)
             NOT_CALLABLE -> throw RuntimeException("Function ${funcName ?: "anonymous"} is unable to be invoked as a function")
             else -> throw IllegalArgumentException("Unknown flag $flag for argument callFunc of RhinoUtils.newBaseFunction")
         }
 
-        internal fun constructFlag(flag: Int, cx: Context?, scope: Scriptable?, args: Array<out Any?>) = when (flag) {
-            DEFAULT_CONSTRUCTOR -> super.construct(cx, scope ?: ImporterTopLevel(cx), args)
+        internal fun constructFlag(flag: Int, cx: Context?, scope: VarScope?, args: Array<out Any?>): Scriptable = when (flag) {
+            DEFAULT_CONSTRUCTOR -> super.construct(cx, this, scope ?: cx?.getOrCreateStandardObjects() ?: standardObjects, args)
             NOT_CONSTRUCTABLE -> throw RuntimeException("Function ${funcName ?: "anonymous"} is unable to be invoked with \"new\" operator")
             else -> throw IllegalArgumentException("Unknown flag $flag for argument constructFunc of RhinoUtils.newBaseFunction")
         }
@@ -1147,11 +1616,6 @@ object RhinoUtils {
         override fun getFunctionName() = funcName ?: "anonymous"
 
         override fun toString(): String = "function ${funcName ?: ""}() { ... }"
-
-        override fun getDefaultValue(typeHint: Class<*>?) = when (typeHint) {
-            RhinoScriptRuntime.StringClass -> toString()
-            else -> this
-        }
 
     }
 

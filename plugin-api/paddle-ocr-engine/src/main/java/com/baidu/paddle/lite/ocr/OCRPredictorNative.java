@@ -3,10 +3,7 @@ package com.baidu.paddle.lite.ocr;
 import android.graphics.Bitmap;
 import android.util.Log;
 
-import org.opencv.android.OpenCVLoader;
-
 import java.util.ArrayList;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -16,19 +13,22 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public class OCRPredictorNative {
 
-    private static final AtomicBoolean isSOLoaded = new AtomicBoolean();
+    private static final NativeLibraryLoadGuard libraryLoadGuard = new NativeLibraryLoadGuard();
     private static final ReentrantLock lock = new ReentrantLock();
 
+    /**
+     * Loads libNative.so. It links a private OpenCV and does not use the org.opencv Java API, so no
+     * OpenCV runtime is loaded first (docs/dev/opencv-ocr-runtime-decoupling-roadmap.md, P2.1).
+     * Older plugin builds that still list libopencv_java4.so in DT_NEEDED resolve it from the
+     * same native library directory through the dynamic linker.
+     */
     public static void loadLibrary() throws RuntimeException {
-        if (!isSOLoaded.get() && isSOLoaded.compareAndSet(false, true)) {
-            try {
-                // 可能和 AJ 中的 OpenCV 冲突, 直接初始化一遍
-                OpenCVLoader.initDebug();
-                System.loadLibrary("Native");
-            } catch (Throwable e) {
-                throw new RuntimeException(
-                        "Load libNative.so failed, please check it exists in apk file.", e);
-            }
+        try {
+            libraryLoadGuard.load(() -> System.loadLibrary("Native"));
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new RuntimeException("Load OCR native runtime failed, please check libNative.so.", e);
         }
     }
 

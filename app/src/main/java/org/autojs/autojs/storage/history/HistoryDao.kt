@@ -28,6 +28,18 @@ interface HistoryDao {
     @Query("SELECT * FROM revision WHERE fileId = :fileId ORDER BY createdAt ASC")
     fun listRevisionsAsc(fileId: String): List<HistoryEntities.Revision>
 
+    @Query("SELECT * FROM revision WHERE fileId = :fileId ORDER BY createdAt DESC LIMIT 1")
+    fun findLatestRevision(fileId: String): HistoryEntities.Revision?
+
+    @Query("SELECT * FROM revision WHERE revId = :revId LIMIT 1")
+    fun findRevisionById(revId: String): HistoryEntities.Revision?
+
+    @Query("UPDATE revision SET label = :label WHERE revId = :revId")
+    fun updateRevisionLabel(revId: String, label: String?)
+
+    @Query("UPDATE revision SET pinned = :pinned WHERE revId = :revId")
+    fun updateRevisionPinned(revId: String, pinned: Boolean)
+
     @Query("DELETE FROM revision WHERE revId IN (:revIds)")
     fun deleteRevisionsByIds(revIds: List<String>)
 
@@ -57,6 +69,12 @@ interface HistoryDao {
     @Query("SELECT * FROM file_entry")
     fun listAllFiles(): List<HistoryEntities.FileEntry>
 
+    @Query("SELECT fileId FROM file_entry WHERE fileId NOT IN (SELECT DISTINCT fileId FROM revision)")
+    fun listFileIdsWithoutRevisions(): List<String>
+
+    @Query("UPDATE revision SET fileId = :toFileId WHERE fileId = :fromFileId")
+    fun moveRevisionsToFile(fromFileId: String, toFileId: String)
+
     @Query("SELECT * FROM revision WHERE createdAt < :expiredBefore ORDER BY createdAt ASC")
     fun listExpiredRevisions(expiredBefore: Long): List<HistoryEntities.Revision>
 
@@ -68,6 +86,9 @@ interface HistoryDao {
 
     @Query("SELECT * FROM trash_item ORDER BY trashedAt DESC")
     fun listTrashItemsDesc(): List<TrashEntities.TrashItem>
+
+    @Query("SELECT * FROM trash_item WHERE trashId = :trashId LIMIT 1")
+    fun getTrashItem(trashId: String): TrashEntities.TrashItem?
 
     @Query("SELECT * FROM trash_item WHERE trashedAt < :expiredBefore ORDER BY trashedAt ASC")
     fun listExpiredTrashItems(expiredBefore: Long): List<TrashEntities.TrashItem>
@@ -98,6 +119,9 @@ interface HistoryDao {
 
     @Query("SELECT * FROM revision ORDER BY createdAt ASC LIMIT :limit")
     fun listOldestRevisions(limit: Int): List<HistoryEntities.Revision>
+
+    @Query("SELECT * FROM revision WHERE pinned = 0 ORDER BY createdAt ASC LIMIT :limit")
+    fun listOldestUnpinnedRevisions(limit: Int): List<HistoryEntities.Revision>
 
     /**
      * Aggregated stats for trash.

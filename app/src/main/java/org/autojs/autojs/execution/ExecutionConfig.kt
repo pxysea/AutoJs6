@@ -2,6 +2,9 @@ package org.autojs.autojs.execution
 
 import android.os.Parcel
 import android.os.Parcelable
+import org.autojs.autojs.core.debug.ScriptDebugRequest
+import org.autojs.autojs.core.ui.UiContentHost
+import org.autojs.autojs.engine.NodeDebugLaunch
 import org.autojs.autojs.project.ScriptConfig
 import org.autojs.autojs.rhino.extension.IterableExtensions.toHashCode
 
@@ -19,6 +22,38 @@ data class ExecutionConfig(
 ) : Parcelable {
 
     private val mArguments = HashMap<String, Any>()
+
+    /** Monotonic host launch measurements; neither script arguments nor parcel input. */
+    @JvmField var nodeLaunchStartedAtMs = 0L
+    @JvmField var nodeTypeScriptPrepareMs = 0L
+
+    /** Host-owned execution marker; never accepted from script arguments or parceled as input. */
+    var agentExecutionState: AgentScriptExecutionState? = null
+        internal set
+
+    /**
+     * Host-owned: the ui-mode preview root that takes the place of the Activity for this execution
+     * (3-Block Compose roadmap P10.2). Never accepted from script arguments or parceled as input.
+     * zh-CN: 宿主持有: 替代 Activity 承载本次执行 `ui.layout` 内容的预览根容器 (3-Block Compose 路线图 P10.2); 不从脚本参数接受, 也不参与 Parcel.
+     */
+    var uiContentHost: UiContentHost? = null
+        internal set
+
+    /**
+     * Host-owned: the debugging request of this execution (3-Probe Debugger ROADMAP P1.7), taken by
+     * [org.autojs.autojs.core.debug.DebugHooks.startExecution] when it starts. Never accepted from script arguments or parceled.
+     * zh-CN: 宿主持有: 本次执行的调试请求 (3-Probe Debugger ROADMAP P1.7), 启动时由 [org.autojs.autojs.core.debug.DebugHooks.startExecution] 取走; 不从脚本参数接受, 也不参与 Parcel.
+     */
+    var debugRequest: ScriptDebugRequest? = null
+        internal set
+
+    /**
+     * Host-owned: the Node.js debug launch this execution is (3-Probe Debugger ROADMAP P2.6, Q79), read by the Node.js
+     * plugin engine. Never accepted from script arguments or parceled.
+     * zh-CN: 宿主持有: 本次执行所对应的 Node.js 调试启动 (3-Probe Debugger ROADMAP P2.6, Q79), 由 Node.js 插件引擎读取; 不从脚本参数接受, 也不参与 Parcel.
+     */
+    var nodeDebugLaunch: NodeDebugLaunch? = null
+        internal set
 
     val arguments: HashMap<String, Any>
         get() = mArguments

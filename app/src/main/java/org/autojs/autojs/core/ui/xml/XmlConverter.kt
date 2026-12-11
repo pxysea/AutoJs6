@@ -5,6 +5,7 @@ import android.view.View
 import org.autojs.autojs.core.ui.widget.JsCheckedTextView
 import android.widget.Space
 import org.autojs.autojs.core.ui.widget.JsConsoleView
+import org.autojs.autojs.core.ui.widget.JsGlobalConsoleView
 import org.autojs.autojs.core.ui.widget.JsCanvasView
 import org.autojs.autojs.core.ui.widget.*
 import org.autojs.autojs.core.ui.widget.JsCheckBox
@@ -23,8 +24,7 @@ import org.w3c.dom.NodeList
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
 import java.io.IOException
-import java.io.StringReader
-import javax.xml.parsers.DocumentBuilderFactory
+import java.nio.charset.Charset
 import javax.xml.parsers.ParserConfigurationException
 
 /**
@@ -48,6 +48,8 @@ object XmlConverter {
                 .map("checkedtext", JsCheckedTextView::class.java.name)
                 .map("chronometer", JsChronometer::class.java.name)
                 .map("console", JsConsoleView::class.java.name)
+                .map("compose", ComposeContainerView::class.java.name)
+                .map("globalconsole", JsGlobalConsoleView::class.java.name)
                 .map("datepicker", JsDatePicker::class.java.name)
                 .map("drawer", JsDrawerLayout::class.java.name)
                 .map(arrayOf("input", "edittext"), JsEditText::class.java.name)
@@ -81,14 +83,7 @@ object XmlConverter {
                 .map("viewpager", JsViewPager::class.java.name)
                 .map("viewswitcher", JsViewSwitcher::class.java.name)
                 .map(arrayOf("webview", "web"), JsWebView::class.java.name)
-                .map(
-                    "text",
-                    // @Reference to TonyJiangWJ/Auto.js (https://github.com/TonyJiangWJ/Auto.js) by SuperMonster003 on Mar 20, 2022.
-                    when (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                        true -> JsTextViewLegacy::class.java.name
-                        else -> JsTextView::class.java.name
-                    }
-                )
+                .map("text", JsTextView::class.java.name)
                 .map("space", Space::class.java.name)
                 .map("view", View::class.java.name)
         )
@@ -131,15 +126,22 @@ object XmlConverter {
 
     @Throws(IOException::class, SAXException::class, ParserConfigurationException::class)
     fun convertToAndroidLayout(xml: String?): String {
-        return convertToAndroidLayout(InputSource(StringReader(xml)))
+        return convertDocument(SecureXml.parse(XmlBareAttributes.normalize(requireNotNull(xml))))
     }
 
     @Throws(ParserConfigurationException::class, IOException::class, SAXException::class)
     fun convertToAndroidLayout(source: InputSource?): String {
+        val input = requireNotNull(source)
+        val xml = input.characterStream?.readText()
+            ?: input.byteStream?.let { stream ->
+                stream.reader(input.encoding?.let(Charset::forName) ?: Charsets.UTF_8).readText()
+            }
+            ?: throw SAXException("InputSource must provide a character stream or byte stream")
+        return convertDocument(SecureXml.parse(XmlBareAttributes.normalize(xml)))
+    }
+
+    private fun convertDocument(document: org.w3c.dom.Document): String {
         val layoutXml = StringBuilder()
-        val factory = DocumentBuilderFactory.newInstance()
-        val builder = factory.newDocumentBuilder()
-        val document = builder.parse(source)
         handleNode(document.firstChild, "xmlns:android=\"http://schemas.android.com/apk/res/android\"", layoutXml)
         return layoutXml.toString()
     }

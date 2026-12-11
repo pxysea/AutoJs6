@@ -5,17 +5,23 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import android.view.WindowManager
-import com.benjaminwan.ocrlibrary.OcrEngine
 import org.autojs.autojs.app.SimpleActivityLifecycleCallbacks
 import org.autojs.autojs.core.accessibility.AccessibilityBridgeImpl
 import org.autojs.autojs.core.accessibility.AccessibilityNotificationObserver
 import org.autojs.autojs.core.accessibility.AccessibilityService
+import org.autojs.autojs.core.accessibility.AccessibilityTool
 import org.autojs.autojs.core.accessibility.LayoutInspector
 import org.autojs.autojs.core.activity.ActivityInfoProvider
+import org.autojs.autojs.core.console.ConsoleEntryStore
+import org.autojs.autojs.core.console.ConsoleImpl
 import org.autojs.autojs.core.console.GlobalConsole
 import org.autojs.autojs.core.pref.Pref.registerOnSharedPreferenceChangeListener
 import org.autojs.autojs.core.record.accessibility.AccessibilityActionRecorder
 import org.autojs.autojs.engine.LoopBasedJavaScriptEngine
+import org.autojs.autojs.engine.compile.CompileSupport
+import org.autojs.autojs.engine.BunPluginScriptEngine
+import org.autojs.autojs.engine.HostEngines
+import org.autojs.autojs.engine.NodeJavaScriptEngineFactory
 import org.autojs.autojs.engine.RootAutomatorEngine
 import org.autojs.autojs.engine.ScriptEngineManager
 import org.autojs.autojs.engine.ScriptEngineService
@@ -30,6 +36,7 @@ import org.autojs.autojs.runtime.api.WrappedShizuku
 import org.autojs.autojs.script.AutoFileSource
 import org.autojs.autojs.script.JavaScriptSource
 import org.autojs.autojs.tool.UiHandler
+import org.autojs.autojs.ui.accessibility.A11yRestrictedSettingsGuide
 import org.autojs.autojs.util.StringUtils
 import org.autojs.autojs.util.ViewUtils
 import org.autojs.autojs6.BuildConfig
@@ -47,11 +54,19 @@ abstract class AbstractAutoJs protected constructor(val application: Application
 
     val applicationContext: Context = application.applicationContext
     val appUtils by lazy { createAppUtils(applicationContext) }
-    val globalConsole by lazy { createGlobalConsole() }
+    val globalConsole by lazy {
+        createGlobalConsole().also {
+            // Entries survive the process in the main process only (feedback-680 P4.4); other processes share no log page.
+            // zh-CN: 只有主进程的条目在进程结束后保留 (feedback-680 P4.4); 其他进程没有共享的日志页.
+            if (App.getProcessNameCompat() == applicationContext.applicationInfo.processName) {
+                it.attachEntryStore(ConsoleEntryStore(File(applicationContext.cacheDir, ConsoleEntryStore.DIRECTORY_NAME)))
+            }
+        }
+    }
 
-    val rapidOcrEngine by lazy { OcrEngine(applicationContext) }
-
-    val layoutInspector = LayoutInspector(applicationContext)
+    /** The shared accessibility tool for callers without a context of their own (bridges, selectors, the layout inspector). zh-CN: 供没有自身 context 的调用方 (bridge, 选择器, 布局分析器) 共享的无障碍工具. */
+    val accessibilityTool = AccessibilityTool(applicationContext)
+    val layoutInspector = LayoutInspector(applicationContext, accessibilityTool)
     val uiHandler = UiHandler(applicationContext)
     val infoProvider = ActivityInfoProvider(applicationContext)
     val scriptEngineService: ScriptEngineService = run {
@@ -63,6 +78,19 @@ abstract class AbstractAutoJs protected constructor(val application: Application
                 else -> LoopBasedJavaScriptEngine(applicationContext)
             }.also { it.runtime = rt }
         }
+        scriptEngineManager.registerEngine(JavaScriptSource.ENGINE_NODEJS) {
+            val rt = createRuntime()
+            NodeJavaScriptEngineFactory.create(applicationContext).also { it.runtime = rt }
+        }
+        scriptEngineManager.registerEngine(JavaScriptSource.ENGINE_BUN) {
+            BunPluginScriptEngine(applicationContext, globalConsole)
+        }
+        // Python, QuickJS, AutoJs4, Lua and the JVM source engine: registered by the app flavor only (docs/inrt-slim/ROADMAP.md
+        // P6.12, P6.23, P6.27); a packaged app that reaches one of them fails with the "only available in AutoJs6" message
+        // (ScriptEngineManager, P6.10).
+        // zh-CN: Python, QuickJS, AutoJs4, Lua 与 JVM 源码引擎: 只由 app 风味登记 (docs/inrt-slim/ROADMAP.md P6.12, P6.23, P6.27);
+        // zh-CN: 打包应用走到其中之一时以 "只在 AutoJs6 中可用" 的消息失败 (ScriptEngineManager, P6.10).
+        HostEngines.delegate.registerEngines(scriptEngineManager, applicationContext) { globalConsole }
         initContextFactory()
         scriptEngineManager.registerEngine(AutoFileSource.ENGINE) { RootAutomatorEngine(applicationContext) }
         ScriptEngineServiceBuilder()
@@ -84,13 +112,20 @@ abstract class AbstractAutoJs protected constructor(val application: Application
     }
 
     private fun initContextFactory() {
+        CompileSupport.delegate.initializeDexCompiler(
+            context = applicationContext,
+            eligibleProcess = App.getProcessNameCompat() == applicationContext.applicationInfo.processName,
+        )
         ContextFactory.initGlobal(InterruptibleAndroidContextFactory(File(applicationContext.cacheDir, "classes")))
     }
 
     protected open fun createRuntime(): ScriptRuntime = ScriptRuntime.Builder()
-        .setConsole(globalConsole)
+        // Each runtime owns its console (its own entries, its own floating window) and forwards
+        // every line to the global console shown by the log page.
+        // zh-CN: 每个运行时拥有自身的控制台 (独立条目与浮动窗口), 并把每一行转发给日志页显示的全局控制台.
+        .setConsole(ConsoleImpl(uiHandler, globalConsole))
         .setUiHandler(uiHandler)
-        .setAccessibilityBridge(createAccessibilityBridge())
+        .setAccessibilityBridge(createAccessibilityBridge().also { AccessibilityService.bridge = it })
         .setAppUtils(appUtils)
         .setShellSupplier { Shell(applicationContext, true) }
         .build()
@@ -98,7 +133,7 @@ abstract class AbstractAutoJs protected constructor(val application: Application
     fun createAccessibilityBridge() = AccessibilityBridgeImpl(this)
 
     private fun addAccessibilityServiceDelegates() {
-        AccessibilityService.addDelegate(100, infoProvider)
+        AccessibilityService.addDelegate(AccessibilityService.PRIORITY_FOREGROUND_TRACKER, infoProvider)
         AccessibilityService.addDelegate(200, notificationObserver)
         AccessibilityService.addDelegate(300, accessibilityActionRecorder)
     }
@@ -121,6 +156,7 @@ abstract class AbstractAutoJs protected constructor(val application: Application
             override fun onActivityResumed(activity: Activity) {
                 configKeepScreenOnWhenInForeground(activity)
                 appUtils.setCurrentActivity(activity)
+                A11yRestrictedSettingsGuide.onActivityResumed(activity)
             }
 
             private fun configKeepScreenOnWhenInForeground(activity: Activity) {

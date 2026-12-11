@@ -5,7 +5,7 @@ import android.content.res.AssetManager
 import android.text.TextUtils
 import org.autojs.autojs.annotation.ReservedForCompatibility
 import org.autojs.autojs.app.GlobalAppContext
-import org.autojs.autojs.runtime.api.augment.converter.core.Bytes
+import org.autojs.autojs.runtime.api.modules.cvt.core.Bytes
 import org.autojs.autojs.tool.Func1
 import org.autojs.autojs.util.EnvironmentUtils
 import org.autojs.autojs.util.FileUtils
@@ -34,13 +34,15 @@ object PFiles {
     }
 
     private val DEFAULT_OPEN_MODE: String = OpenMode.READ.abbr
+    private val TYPE_SCRIPT_DECLARATION_EXTENSIONS = listOf(".d.ts", ".d.mts", ".d.cts")
 
     const val DEFAULT_BUFFER_SIZE = 8192
 
     @JvmField
     val DEFAULT_ENCODING: String = Charset.defaultCharset().name()
 
-    private val sGlobalAppContext = GlobalAppContext.get()
+    private val sGlobalAppContext: Context
+        get() = GlobalAppContext.get()
 
     @JvmOverloads
     @JvmStatic
@@ -126,14 +128,18 @@ object PFiles {
         }
     }
 
+    @JvmStatic
     fun readBytes(stream: InputStream): ByteArray {
         return try {
             ByteArray(stream.available()).also { stream.read(it) }
         } catch (e: IOException) {
             throw UncheckedIOException(e)
+        } finally {
+            closeSilently(stream)
         }
     }
 
+    @JvmStatic
     fun copyRaw(context: Context, rawId: Int, path: String): Boolean {
         val stream = context.resources.openRawResource(rawId)
         return copyStream(stream, path)
@@ -198,6 +204,7 @@ object PFiles {
     @JvmStatic
     fun write(fileOutputStream: OutputStream, text: String) = write(fileOutputStream, text, DEFAULT_ENCODING)
 
+    @JvmStatic
     fun write(outputStream: OutputStream, text: String, encoding: String?) {
         try {
             outputStream.write(text.toByteArray(encoding?.let { charset(it) } ?: Charset.defaultCharset()))
@@ -228,6 +235,7 @@ object PFiles {
         }
     }
 
+    @JvmStatic
     fun writeBytes(outputStream: OutputStream, bytes: ByteArray?) {
         try {
             outputStream.write(bytes)
@@ -266,6 +274,7 @@ object PFiles {
         }
     }
 
+    @JvmStatic
     fun copyAsset(context: Context, assetFile: String?, path: String): Boolean {
         return try {
             copyStream(context.assets.open(assetFile!!), path)
@@ -301,6 +310,7 @@ object PFiles {
         manager.open(assetFile).use { stream -> copyStream(stream, toPath) }
     }
 
+    @JvmStatic
     fun renameWithoutExtensionAndReturnNewPath(path: String, newName: String): String {
         val file = File(path)
         val newFile = File(file.parent, newName + "." + getExtension(file.name))
@@ -330,6 +340,7 @@ object PFiles {
     @JvmStatic
     fun getExtension(fileName: String): String = FileUtils.getExtension(fileName)
 
+    @JvmStatic
     fun generateNotExistingPath(path: String, extension: String): String {
         if (!File(path + extension).exists()) {
             return path + extension
@@ -348,11 +359,16 @@ object PFiles {
     @JvmStatic
     fun getNameWithoutExtension(filePath: String): String {
         val fileName = getName(filePath)
+        val lowerCaseFileName = fileName.lowercase(Locale.ROOT)
+        TYPE_SCRIPT_DECLARATION_EXTENSIONS.firstOrNull { lowerCaseFileName.endsWith(it) }?.let {
+            return fileName.dropLast(it.length)
+        }
         var b = fileName.lastIndexOf('.')
         if (b < 0) b = fileName.length
         return fileName.take(b)
     }
 
+    @JvmStatic
     fun copyAssetToTmpFile(context: Context, path: String): File {
         val extension = "." + getExtension(path)
         var name = getNameWithoutExtension(path)
@@ -536,40 +552,36 @@ object PFiles {
 
     @JvmStatic
     fun getElegantPath(path: String, workingDirectory: String?, hasPrefix: Boolean): String {
-        if (workingDirectory != null && path.startsWith(workingDirectory)) {
-            return (if (hasPrefix) "\$cwd" else "") + path.substring(workingDirectory.length)
+        fun shorten(directory: String?, label: String): String? {
+            return relativePathWithin(path, directory)?.let { (if (hasPrefix) label else "") + it }
         }
-        if (path.startsWith(EnvironmentUtils.externalStoragePath)) {
-            return (if (hasPrefix) "\$sdcard" else "") + path.substring(EnvironmentUtils.externalStoragePath.length)
-        }
+
+        shorten(workingDirectory, "\$cwd")?.let { return it }
+        shorten(EnvironmentUtils.externalStoragePath, "\$sdcard")?.let { return it }
 
         val filesPrefix = sGlobalAppContext.filesDir.path
         val samplePrefix = filesPrefix + separator + "sample"
-
-        if (path.startsWith(samplePrefix)) {
-            return (if (hasPrefix) "\$sample" else "") + path.substring(samplePrefix.length)
-        }
-        if (path.startsWith(filesPrefix)) {
-            return (if (hasPrefix) "\$files" else "") + path.substring(filesPrefix.length)
-        }
-
-        val cachePrefix = sGlobalAppContext.cacheDir.path
-
-        if (isCachePrefix(path)) {
-            return (if (hasPrefix) "\$cache" else "") + path.substring(cachePrefix.length)
-        }
-
-        val dataPrefix = sGlobalAppContext.dataDir.path
-
-        if (path.startsWith(dataPrefix)) {
-            return (if (hasPrefix) "\$data" else "") + path.substring(dataPrefix.length)
-        }
-
+        shorten(samplePrefix, "\$sample")?.let { return it }
+        shorten(filesPrefix, "\$files")?.let { return it }
+        shorten(sGlobalAppContext.cacheDir.path, "\$cache")?.let { return it }
+        shorten(sGlobalAppContext.dataDir.path, "\$data")?.let { return it }
         return path
     }
 
+    /** Matches complete directory components, retaining the separator before a child path. */
+    internal fun relativePathWithin(path: String, directory: String?): String? {
+        if (directory.isNullOrEmpty()) return null
+        val root = directory.trimEnd('/').ifEmpty { "/" }
+        return when {
+            path == root -> ""
+            root == "/" && path.startsWith('/') -> path
+            path.startsWith("$root/") -> path.substring(root.length)
+            else -> null
+        }
+    }
+
     @JvmStatic
-    fun isCachePrefix(path: String) = path.startsWith(sGlobalAppContext.cacheDir.path)
+    fun isCachePrefix(path: String) = relativePathWithin(path, sGlobalAppContext.cacheDir.path) != null
 
     @JvmStatic
     fun readBytes(path: String?): ByteArray {
@@ -583,5 +595,24 @@ object PFiles {
     @JvmStatic
     fun closeSilently(closeable: Closeable?) {
         runCatching { closeable?.close() }
+    }
+
+    /**
+     * The external storage root, as `com.stardust.pio.PFiles.getSdcardPath()` of Auto.js 4; that name resolves to
+     * this class through `StardustClassAliases` (roadmap P7.3).
+     * zh-CN: 外部存储根目录, 对应 Auto.js 4 的 `com.stardust.pio.PFiles.getSdcardPath()`; 该名字经 `StardustClassAliases`
+     * 解析到本类 (roadmap P7.3).
+     */
+    @JvmStatic
+    fun getSdcardPath(): String = EnvironmentUtils.externalStoragePath
+
+    /**
+     * [path] without the external storage root prefix, as `com.stardust.pio.PFiles.getSimplifiedPath()` of Auto.js 4.
+     * zh-CN: 去掉外部存储根目录前缀的 [path], 对应 Auto.js 4 的 `com.stardust.pio.PFiles.getSimplifiedPath()`.
+     */
+    @JvmStatic
+    fun getSimplifiedPath(path: String): String {
+        val sdcardPath = EnvironmentUtils.externalStoragePath
+        return if (path.startsWith(sdcardPath)) path.substring(sdcardPath.length) else path
     }
 }

@@ -1,23 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
-    <string name="css_style_license_dialog_notices" translatable="false">
-        p.license {
-            background: grey;
-        }
-        body {
-            font-family: sans-serif;
-            overflow-wrap: break-word;
-        }
-        body a:link {
-            color: #00838F;
-        }
-        pre {
-            background-color: #F2F2F2;
-            padding: 1em;
-            white-space: pre-wrap;
-        }
-    </string>
-
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:actionMenuTextColor">@color/day_night</item>
         <item name="android:divider">@color/divider</item>
@@ -121,8 +103,10 @@
         <item name="actionOverflowMenuStyle">@style/OverflowMenu</item>
     </style>
 
+    <!-- textColorPrimary has a disabled state so that disabled overflow menu items look disabled (plugin-center Q107). -->
+    <!-- zh-CN: textColorPrimary 带禁用状态, 使溢出菜单的禁用项显示为置灰 (plugin-center Q107). -->
     <style name="AppTheme.PopupOverlay" parent="ThemeOverlay.AppCompat.DayNight.ActionBar">
-        <item name="android:textColorPrimary">@color/day_full</item>
+        <item name="android:textColorPrimary">@color/popup_overlay_text_primary</item>
         <item name="android:textColorSecondary">@color/day_full</item>
         <item name="actionOverflowMenuStyle">@style/OverflowMenu</item>
     </style>
@@ -148,6 +132,34 @@
     <style name="ConsoleTheme" parent="Theme.AppCompat.Light.DarkActionBar">
         <!-- Customize your theme here. -->
         <item name="colorButtonNormal">#cc181818</item>
+    </style>
+
+    <style name="ConsoleSettingsRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">?selectableItemBackground</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">24dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+
+    <style name="ConsoleSettingsRowTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textColor">@color/day_night</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="ConsoleSettingsRowSubtitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textColor">@color/day_night_alpha_60</item>
+        <item name="android:textSize">12sp</item>
     </style>
 
     <style name="ScriptTheme" parent="Theme.AppCompat.Light.NoActionBar">
@@ -185,6 +197,47 @@
         <item name="android:tint">@color/night_full</item>
     </style>
 
+    <style name="EditorPopupMenuTheme" parent="ThemeOverlay.AppCompat.DayNight.ActionBar">
+        <item name="android:textColor">@android:color/black</item>
+        <item name="android:textColorPrimary">@android:color/black</item>
+        <item name="android:textColorSecondary">@android:color/black</item>
+        <item name="colorControlNormal">@android:color/black</item>
+        <item name="actionOverflowMenuStyle">@style/EditorOverflowMenu</item>
+        <!-- PopupMenu (dialog options menus of EditorMaterialDialogThemeDelegate) reads popupMenuStyle, not the overflow style. -->
+        <!-- zh-CN: PopupMenu (EditorMaterialDialogThemeDelegate 中对话框的选项菜单) 读取的是 popupMenuStyle, 而非溢出菜单样式. -->
+        <item name="popupMenuStyle">@style/EditorPopupMenu</item>
+        <item name="listMenuViewStyle">@style/EditorListMenuView</item>
+        <item name="android:checkboxStyle">@style/EditorPopupCheckbox</item>
+        <item name="android:radioButtonStyle">@style/EditorPopupRadioButton</item>
+    </style>
+
+    <style name="EditorOverflowMenu" parent="Widget.AppCompat.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/editor_popup_background</item>
+        <item name="android:itemBackground">@drawable/editor_popup_item_background</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:dropDownVerticalOffset">5dp</item>
+    </style>
+
+    <style name="EditorPopupMenu" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/editor_popup_background</item>
+    </style>
+
+    <style name="EditorListMenuView" parent="Widget.AppCompat.ListMenuView">
+        <item name="android:itemBackground">@drawable/editor_popup_item_background</item>
+        <item name="subMenuArrow">@drawable/editor_popup_submenu_arrow</item>
+    </style>
+
+    <style name="EditorPopupCheckbox" parent="Widget.AppCompat.CompoundButton.CheckBox">
+        <item name="android:button">@drawable/editor_popup_checkbox</item>
+        <item name="android:buttonTint">@null</item>
+    </style>
+
+    <style name="EditorPopupRadioButton" parent="Widget.AppCompat.CompoundButton.RadioButton">
+        <item name="android:button">@drawable/editor_popup_radio</item>
+        <item name="android:buttonTint">@null</item>
+    </style>
+
     <style name="PopupMenu.HideIndicator" parent="@style/ThemeOverlay.AppCompat.DayNight">
         <item name="android:radioButtonStyle">@style/PopupMenu.Radio.Null</item>
         <item name="android:checkboxStyle">@style/PopupMenu.Radio.Null</item>
@@ -198,6 +251,8 @@
     <style name="SearchViewActionBar" parent="@style/Widget.AppCompat.SearchView.ActionBar" />
 
     <style name="Material3DarkTheme" parent="@style/Theme.Material3.Dark" />
+
+    <style name="Material3LightTheme" parent="@style/Theme.Material3.Light" />
 
     <style name="TextAppearanceEditorTitle" parent="TextAppearance.Widget.AppCompat.Toolbar.Title">
         <item name="android:textSize">@dimen/editor_title_text_size</item>
@@ -237,6 +292,50 @@
         <item name="android:textColor">@color/md_black_1000</item>
         <item name="android:popupBackground">@color/md_blue_gray_50</item>
         <item name="android:itemBackground">@color/md_blue_gray_50</item>
+    </style>
+
+    <!-- Icon-only buttons in the section headers of the accessibility service manager dialog. -->
+    <!-- zh-CN: 无障碍服务管理器对话框区块标题中的纯图标按钮. -->
+    <style name="A11yServiceManagerHeaderButton">
+        <item name="android:layout_width">36dp</item>
+        <item name="android:layout_height">36dp</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:padding">8dp</item>
+        <item name="android:scaleType">fitCenter</item>
+    </style>
+
+    <!-- Section titles, check boxes and number inputs of the layout inspector filter profile dialog (roadmap P3.2). -->
+    <!-- zh-CN: 布局分析筛选配置对话框的区块标题, 复选框与数字输入框 (Roadmap P3.2). -->
+    <style name="LayoutInspectorFilterSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">14dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
+        <item name="android:textColor">@color/day_night_alpha_60</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="LayoutInspectorFilterCheck">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">8dp</item>
+        <item name="android:minHeight">36dp</item>
+        <item name="android:textColor">@color/day_night</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <style name="LayoutInspectorFilterNumber">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:inputType">number</item>
+        <item name="android:maxLength">7</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textColor">@color/day_night</item>
+        <item name="android:textColorHint">@color/day_night_alpha_40</item>
+        <item name="android:textSize">13sp</item>
     </style>
 
 </resources>

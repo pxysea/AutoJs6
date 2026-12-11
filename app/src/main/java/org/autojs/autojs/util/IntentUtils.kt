@@ -23,20 +23,21 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.afollestad.materialdialogs.MaterialDialog
 import com.google.android.material.snackbar.Snackbar
-import com.huaban.analysis.jieba.CharsDictionaryDatabase
-import com.huaban.analysis.jieba.PhrasesDictionaryDatabase
-import com.huaban.analysis.jieba.WordDictionaryDatabase
 import org.autojs.autojs.AutoJs
 import org.autojs.autojs.annotation.ReservedForCompatibility
 import org.autojs.autojs.core.image.capture.ScreenCapturerForegroundService
 import org.autojs.autojs.core.pref.Pref
-import org.autojs.autojs.execution.ExecutionConfig
+import org.autojs.autojs.core.pref.keys.GeneralKeys
 import org.autojs.autojs.external.fileprovider.AppFileProvider
-import org.autojs.autojs.model.script.ScriptFile
+import org.autojs.autojs.HostUi
+import org.autojs.autojs.model.script.Scripts
 import org.autojs.autojs.runtime.api.Mime
 import org.autojs.autojs.runtime.api.WrappedShizuku
+import org.autojs.autojs.script.JavaScriptSource
+import org.autojs.autojs.script.LuaScriptSource
+import org.autojs.autojs.script.PythonScriptSource
+import org.autojs.autojs.script.ScriptLaunchSourceFactory
 import org.autojs.autojs.ui.enhancedfloaty.FloatyService
-import org.autojs.autojs.ui.floating.FloatyWindowManger
 import org.autojs.autojs.util.ContextUtils.findActivity
 import org.autojs.autojs.util.DialogUtils.choiceWidgetThemeColor
 import org.autojs.autojs.util.StringUtils.key
@@ -147,23 +148,23 @@ object IntentUtils {
             data = "package:$packageName".toUri()
         }.startSafely(context, true)
 
+    /**
+     * Opens the page where the system lets [packageName] run in the background: on Flyme the "Background management"
+     * list of the phone manager (docs/issues/ROADMAP.md Q102), whose "Allow background running" also lets other apps
+     * bind to its services; elsewhere the app details page, which leads to the auto-launch and background settings of
+     * most systems.
+     * zh-CN: 打开系统允许 [packageName] 在后台运行的页面: Flyme 上为手机管家的 "后台管理" 列表 (docs/issues/ROADMAP.md Q102), 其中的
+     * "允许后台运行" 同时允许其他应用绑定它的服务; 其他系统为应用详情页, 可由此进入多数系统的自启动与后台设置.
+     */
     @JvmStatic
-    @JvmOverloads
-    fun installApk(
-        context: Context,
-        path: String,
-        fileProviderAuthority: String = AppFileProvider.AUTHORITY,
-        exceptionHolder: ExceptionHolder? = null,
-    ) = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(
-            getUriOfFile(context, path, fileProviderAuthority),
-            Mime.APPLICATION_VND_ANDROID_PACKAGE_ARCHIVE,
-        )
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        .startSafely(context, true) {
-            exceptionHolder?.show(R.string.error_no_applications_available_for_installing_this_file)
-        }
+    fun launchAppBackgroundSettings(context: Context, packageName: String): Boolean =
+        Intent(FLYME_BACKGROUND_MANAGER_ACTION)
+            .addCategory(Intent.CATEGORY_DEFAULT)
+            .setPackage(FLYME_PHONE_MANAGER_PACKAGE)
+            .startSafely(context) || launchAppDetailsSettings(context, packageName)
+
+    private const val FLYME_BACKGROUND_MANAGER_ACTION = "com.meizu.safe.security.background_manager_settings"
+    private const val FLYME_PHONE_MANAGER_PACKAGE = "com.meizu.safe"
 
     @JvmStatic
     @JvmOverloads
@@ -213,7 +214,6 @@ object IntentUtils {
     ) = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, mimeType)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         .startSafely(context, true) {
             exceptionHolder?.show(R.string.error_no_applications_available_for_viewing_this_file)
         }
@@ -362,6 +362,14 @@ object IntentUtils {
 
     object App {
 
+        /**
+         * An activity with work to do before [exit], such as the main page of AutoJs6 stopping its services (inrt-slim P4.2).
+         * zh-CN: 在 [exit] 之前有工作要做的活动, 例如 AutoJs6 主页面要停止其服务 (inrt-slim P4.2).
+         */
+        fun interface ExitPreparation {
+            fun beforeExit()
+        }
+
         private const val UNIQUE_REQUEST_CODE = 1001
 
         @JvmStatic
@@ -370,7 +378,7 @@ object IntentUtils {
             val launchIntent = getLaunchIntent(context)
                 ?: throw RuntimeException("Failed to create launch intent for AutoJs6")
 
-            if (context is AppCompatActivity && Pref.isQuickRestartEnabled) {
+            if (context is AppCompatActivity && GeneralKeys.isQuickRestartEnabled) {
                 // When clicking the "Restart" button in the main drawer,
                 // if "Quick Restart" is enabled, the Intent#startSafely method will be called.
                 // zh-CN: 主页抽屉 "重启" 按钮点击时, 如果启用了 "快速重启", 则调用 Intent#startSafely 方法.
@@ -381,7 +389,7 @@ object IntentUtils {
                 scheduleAppLaunch(context, launchIntent)
             }
 
-            if (context is AppCompatActivity && !Pref.isQuickRestartEnabled) {
+            if (context is AppCompatActivity && !GeneralKeys.isQuickRestartEnabled) {
                 ViewUtils.showToast(context, R.string.text_app_restarting, true)
             }
 
@@ -389,11 +397,11 @@ object IntentUtils {
         }
 
         private fun scheduleAppLaunch(context: Context, launchIntent: Intent) {
-            val delay = Pref.getInt(R.string.key_scheduled_restart_delay, context.resources.getInteger(R.integer.scheduled_restart_start_delay_default_value)).let {
+            val delay = GeneralKeys.SCHEDULED_RESTART_DELAY.get().let {
                 TimeUnit.MILLISECONDS.toMillis(it.toLong())
             }
             val triggerAtMillis = SystemClock.elapsedRealtime() + delay
-            when (Pref.isScheduledRestartPreferredWorkManager) {
+            when (GeneralKeys.isScheduledRestartPreferredWorkManager) {
                 true -> runCatching {
                     scheduleRestartWorker(delay, context)
                 }.onFailure {
@@ -440,7 +448,7 @@ object IntentUtils {
         @JvmStatic
         @JvmOverloads
         fun exit(context: Context, beforeExit: (() -> Unit)? = null, scriptsAfterRestart: List<String>? = null) {
-            FloatyWindowManger.hideCircularMenuAndSaveState()
+            HostUi.delegate.hideFloatingButtonAndSaveState()
 
             FloatyService.stopService()
             ScreenCapturerForegroundService.stopService()
@@ -448,11 +456,7 @@ object IntentUtils {
             AutoJs.instance.scriptEngineService.stopAll()
             AutoJs.instance.clear()
 
-            org.autojs.autojs.App.app.clear()
-
-            WordDictionaryDatabase.getInstance(context.applicationContext).close()
-            CharsDictionaryDatabase.getInstance(context.applicationContext).close()
-            PhrasesDictionaryDatabase.getInstance(context.applicationContext).close()
+            org.autojs.autojs.App.app.clearForExit()
 
             WrappedShizuku.onDestroy()
 
@@ -462,7 +466,7 @@ object IntentUtils {
                 Pref.putStringSync(key(R.string.key_scripts_after_app_restart), scriptsAfterRestart.joinToString("\n") { it.trim() })
             }
 
-            if (context is AppCompatActivity && Pref.isQuickRestartEnabled) {
+            if (context is AppCompatActivity && GeneralKeys.isQuickRestartEnabled) {
                 // When clicking the "Restart" button in the main drawer,
                 // if "Quick Restart" is enabled, the finishAllAppTasksSafely method will not be called.
                 // zh-CN: 主页抽屉 "重启" 按钮点击时, 如果启用了 "快速重启", 则不调用 finishAllAppTasksSafely 方法.
@@ -508,17 +512,20 @@ object IntentUtils {
                 activity.runOnUiThread {
                     scripts.forEach { script ->
                         try {
-                            val file = script.toScriptFile(workingDir)
+                            val file = resolveRestartScriptFile(script, workingDir)
                             when {
-                                file.exists() -> AutoJs.instance.scriptEngineService.execute(
-                                    /* source = */ ScriptFile(file.absolutePath).toSource(),
-                                    /* config = */ ExecutionConfig(workingDir),
-                                )
+                                file.exists() -> {
+                                    val launch = ScriptLaunchSourceFactory.createFileLaunch(
+                                        file = file,
+                                        defaultWorkingDirectory = workingDir,
+                                    )
+                                    Scripts.executeLaunch(activity, launch)
+                                }
                                 else -> throw FileNotFoundException(file.absolutePath)
                             }
                         } catch (e: Exception) {
                             e.printStackTrace()
-                            scriptsFailedToRun[script.toScriptFile(workingDir).absolutePath] = e.stackTraceToString()
+                            scriptsFailedToRun[resolveRestartScriptFile(script, workingDir).absolutePath] = e.stackTraceToString()
                         }
                     }
                 }
@@ -560,10 +567,14 @@ object IntentUtils {
                 .show()
         }
 
-        private fun String.toScriptFile(workingDir: String): File {
-            val file = when (this.endsWith(FileUtils.TYPE.JAVASCRIPT.extensionWithDot)) {
-                true -> this
-                else -> this + FileUtils.TYPE.JAVASCRIPT.extensionWithDot
+        internal fun resolveRestartScriptFile(script: String, workingDir: String): File {
+            val file = when {
+                LuaScriptSource.isLuaFileName(script) -> script
+                JavaScriptSource.isJavaScriptFileName(script) -> script
+                script.endsWith(FileUtils.TYPE.AUTO.extensionWithDot, ignoreCase = true) -> script
+                PythonScriptSource.isPreviewEnabled() &&
+                    script.endsWith(".${PythonScriptSource.EXTENSION}", ignoreCase = true) -> script
+                else -> script + FileUtils.TYPE.JAVASCRIPT.extensionWithDot
             }.let { File(it) }
             return when {
                 file.exists() -> file

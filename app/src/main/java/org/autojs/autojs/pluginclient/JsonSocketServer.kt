@@ -5,26 +5,27 @@ import androidx.annotation.MainThread
 import androidx.annotation.WorkerThread
 import com.google.gson.JsonElement
 import io.reactivex.subjects.BehaviorSubject
-import org.autojs.autojs.core.pref.Pref.getBoolean
-import org.autojs.autojs.core.pref.Pref.putBoolean
-import org.autojs.autojs.util.StringUtils.key
+import org.autojs.autojs.core.pref.keys.MiscStateKeys
 import org.autojs.autojs6.R
 import java.io.IOException
 import java.net.ServerSocket
 import java.net.Socket
 
-class JsonSocketServer(service: DevPluginService?, port: Int) : JsonSocket(service) {
+class JsonSocketServer @JvmOverloads constructor(service: DevPluginService?, port: Int, openListener: Boolean = true) : JsonSocket(service) {
 
     private var mSocket: Socket? = null
 
     init {
-        try {
-            setStateConnecting()
-            if (!isServerSocketSetUp) {
-                serverSocket = ServerSocket(port)
+        if (openListener) {
+            try {
+                setStateConnecting()
+                if (!isServerSocketSetUp) {
+                    serverSocket = ServerSocket(port)
+                }
+            } catch (e: IOException) {
+                setStateDisconnected()
+                throw e
             }
-        } catch (e: IOException) {
-            e.printStackTrace()
         }
     }
 
@@ -56,6 +57,7 @@ class JsonSocketServer(service: DevPluginService?, port: Int) : JsonSocket(servi
 
     @Throws(IOException::class)
     override fun close() {
+        releaseResources()
         if (isSocketReady) {
             mSocket?.close()
             mSocket = null
@@ -80,7 +82,12 @@ class JsonSocketServer(service: DevPluginService?, port: Int) : JsonSocket(servi
             val type = typeElement.asString
             Log.d(TAG, "json type: $type")
             when (type) {
-                TYPE_HELLO -> setStateConnected()
+                TYPE_HELLO -> {
+                    onPeerHello(obj)
+                    setStateConnected()
+                    service.onServerClientHello(this)
+                }
+                TYPE_PING, TYPE_PONG, TYPE_REQUEST, TYPE_RESPONSE, TYPE_BYE, TYPE_DAP -> handleProtocolMessage(type, obj)
                 TYPE_BYTES_COMMAND -> {
                     val md5 = obj["md5"].asString
                     val bytes = sBytes.remove(md5)
@@ -90,7 +97,7 @@ class JsonSocketServer(service: DevPluginService?, port: Int) : JsonSocket(servi
                         sRequiredBytesCommands[md5] = obj
                     }
                 }
-                else -> service.responseHandler.handle(obj)
+                else -> service.responseHandler.handle(this, obj)
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -106,6 +113,22 @@ class JsonSocketServer(service: DevPluginService?, port: Int) : JsonSocket(servi
         } else {
             sBytes[bytes.md5] = bytes
         }
+    }
+
+    /**
+     * The extension announced its close (user disconnect, VSCode shutdown, replaced connection): release this
+     * client socket quietly, the listening socket stays up. Whether VSCode reconnects later is its decision.
+     * zh-CN: 插件宣告关闭 (用户断开, VSCode 退出, 连接被替换): 静默释放该客户端 socket, 监听 socket 保持. 之后是否重连由 VSCode 决定.
+     */
+    @MainThread
+    override fun onPeerBye(reason: String) {
+        super.onPeerBye(reason)
+        try {
+            close()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        service.onServerClientDisconnected(this)
     }
 
     @MainThread
@@ -142,9 +165,9 @@ class JsonSocketServer(service: DevPluginService?, port: Int) : JsonSocket(servi
             BehaviorSubject.createDefault(DevPluginService.State(DevPluginService.State.DISCONNECTED))
 
         var isServerSocketNormallyClosed
-            get() = getBoolean(key(R.string.key_server_socket_normally_closed), true)
+            get() = MiscStateKeys.SERVER_SOCKET_NORMALLY_CLOSED.get()
             set(state) {
-                putBoolean(key(R.string.key_server_socket_normally_closed), state)
+                MiscStateKeys.SERVER_SOCKET_NORMALLY_CLOSED.set(state)
             }
 
         var serverSocket: ServerSocket? = null

@@ -5,7 +5,12 @@ import android.os.Build;
 import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import org.autojs.autojs.core.debug.DebugHooks;
+import org.autojs.autojs.core.plugin.guide.MissingPluginGuide;
+import org.autojs.autojs.core.plugin.javapackage.PluginJavaPackageMessages;
+import org.autojs.autojs.engine.compile.CompileSupport;
 import org.autojs.autojs.execution.ExecutionConfig;
+import org.autojs.autojs.leakcanary.LeakCanarySetup;
 import org.autojs.autojs.execution.LoopedBasedJavaScriptExecution;
 import org.autojs.autojs.execution.RunnableScriptExecution;
 import org.autojs.autojs.execution.ScriptExecuteActivity;
@@ -14,22 +19,29 @@ import org.autojs.autojs.execution.ScriptExecutionListener;
 import org.autojs.autojs.execution.ScriptExecutionObserver;
 import org.autojs.autojs.execution.ScriptExecutionTask;
 import org.autojs.autojs.execution.SimpleScriptExecutionListener;
+import org.autojs.autojs.core.ui.preview.UiPreviewScriptExecution;
 import org.autojs.autojs.lang.ThreadCompat;
 import org.autojs.autojs.runtime.ScriptRuntime;
 import org.autojs.autojs.runtime.api.Console;
-import org.autojs.autojs.runtime.api.augment.engines.Engines;
+import org.autojs.autojs.runtime.api.modules.engines.Engines;
+import org.autojs.autojs.runtime.memory.MemoryDiagnostics;
+import org.autojs.autojs.runtime.exception.ScriptCompilationException;
 import org.autojs.autojs.runtime.exception.ScriptInterruptedException;
+import org.autojs.autojs.runtime.exception.UserFacingScriptFailure;
 import org.autojs.autojs.script.JavaScriptSource;
 import org.autojs.autojs.script.ScriptSource;
 import org.autojs.autojs.util.ViewUtils;
 import org.autojs.autojs6.R;
 
 import java.text.MessageFormat;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import static org.autojs.autojs.script.JavaScriptSource.EXECUTION_MODES;
 
@@ -49,10 +61,13 @@ public class ScriptEngineService {
         public void onEngineRemove(ScriptEngine<? extends ScriptSource> engine) {
             mScriptExecutions.remove(engine.getId());
             super.onEngineRemove(engine);
+            // Debug builds hand the removed engine and its runtime to LeakCanary (docs/memory/ROADMAP.md T5).
+            // zh-CN: debug 构建把已移除的引擎及其运行时交给 LeakCanary 监视 (docs/memory/ROADMAP.md T5).
+            LeakCanarySetup.watchEngine(engine);
         }
     };
     private final ScriptExecutionObserver mScriptExecutionObserver = new ScriptExecutionObserver();
-    private final LinkedHashMap<Integer, ScriptExecution> mScriptExecutions = new LinkedHashMap<>();
+    private final Map<Integer, ScriptExecution> mScriptExecutions = Collections.synchronizedMap(new LinkedHashMap<>());
 
     ScriptEngineService(ScriptEngineServiceBuilder builder) {
         mApplicationContext = builder.uiHandler.getApplicationContext();
@@ -77,7 +92,16 @@ public class ScriptEngineService {
             }
 
             private void onFinish(ScriptExecution execution) {
+                // Registered first, so the flag is set before global listeners such as the task list hear of the end.
+                // zh-CN: 此监听器最先注册, 因此在任务列表等全局监听器得知结束之前, 标记已经设置.
+                if (execution instanceof ScriptExecution.AbstractScriptExecution abstractExecution) {
+                    abstractExecution.markFinished();
+                }
                 var engine = execution.getEngine();
+                // Preparation may fail before any engine exists to emit onEngineRemove.
+                if (engine == null) {
+                    removeExecutionIfSame(mScriptExecutions, execution);
+                }
                 emitEngineEvent("finish", engine);
                 emitEngineEvent("exit", engine);
                 emitEngineEvent("stop", engine);
@@ -95,16 +119,38 @@ public class ScriptEngineService {
                 onFinish(execution);
                 String message = null;
                 if (!ScriptInterruptedException.causedByInterrupt(e)) {
-                    message = e.getMessage();
-                    if (engine instanceof JavaScriptEngine scriptEngine) {
-                        scriptEngine.getRuntime().console.error(e);
+                    message = HostEngines.getDelegate().failureMessage(getLanguageContext(), e);
+                    if (e instanceof ScriptCompilationException compilationException) {
+                        message = compilationException.getMessage();
+                        mGlobalConsole.error(compilationException.getConsoleMessage());
+                    } else if (engine instanceof JavaScriptEngine scriptEngine) {
+                        message = withGuidance(message, logJavaScriptRuntimeFailure(scriptEngine, e));
+                    } else if (e instanceof UserFacingScriptFailure) {
+                        // Provider/compiler details are streamed by RemoteJvmScriptEngine (app flavor, P6.27). Keep the
+                        // stable terminal message in Console without exposing the Binder cause chain.
+                        // zh-CN: 提供方与编译器的详细信息已由 RemoteJvmScriptEngine (app 风味, P6.27) 输出. 控制台只保留稳定的结束消息,
+                        // zh-CN: 不暴露 Binder 的 cause 链.
+                        message = e.getMessage();
+                        mGlobalConsole.error(message);
+                    } else {
+                        // TODO by SuperMonster003 on Aug 15, 2026.
+                        //  ! engine.getRuntime().console.error(e);
+                        mGlobalConsole.error(e);
                     }
                 }
                 if (engine instanceof JavaScriptEngine scriptEngine) {
                     Throwable uncaughtException = engine.getUncaughtException();
                     if (uncaughtException != null) {
-                        message = uncaughtException.getMessage();
-                        scriptEngine.getRuntime().console.error(uncaughtException);
+                        message = withGuidance(uncaughtException.getMessage(), logJavaScriptRuntimeFailure(scriptEngine, uncaughtException));
+                    }
+                }
+                if (!ScriptInterruptedException.causedByInterrupt(e)) {
+                    // Guides to install a missing plugin the failure was tagged with (docs/feedback-680/ROADMAP.md P5.1).
+                    // zh-CN: 失败被标记了缺失的插件时, 引导安装 (docs/feedback-680/ROADMAP.md P5.1).
+                    Object runKey = engine instanceof JavaScriptEngine jsEngine ? jsEngine.getRuntime() : engine != null ? engine : execution;
+                    MissingPluginGuide.onScriptFailure(runKey, e);
+                    if (engine != null) {
+                        MissingPluginGuide.onScriptFailure(runKey, engine.getUncaughtException());
                     }
                 }
                 if (message != null) {
@@ -119,10 +165,40 @@ public class ScriptEngineService {
         });
         mScriptEngineManager.putGlobal("context", mApplicationContext);
         ScriptRuntime.setApplicationContext(mApplicationContext.getApplicationContext());
+        // Finished runtimes are tracked by weak references for the memory diagnostics (docs/memory/ROADMAP.md P2.1).
+        // zh-CN: 以弱引用登记已结束的运行时, 供内存诊断使用 (docs/memory/ROADMAP.md P2.1).
+        MemoryDiagnostics.install(this);
     }
 
     public Console getGlobalConsole() {
         return mGlobalConsole;
+    }
+
+    /**
+     * Prints {@code error} to the console of {@code engine}. When it names a class of a Java package an official plugin
+     * provides and that plugin cannot be used now, prints the install or enable guidance after it and returns the guidance
+     * (read once per failed script, see {@link PluginJavaPackageMessages}).
+     * zh-CN: 把 {@code error} 打印到 {@code engine} 的控制台. 错误提到由官方插件提供的 Java 包中的类, 且该插件当前不能使用时, 在其后打印安装
+     * 或启用指引并返回该指引 (每个失败的脚本只读一次, 见 {@link PluginJavaPackageMessages}).
+     */
+    @Nullable
+    private static String logJavaScriptRuntimeFailure(
+            JavaScriptEngine engine,
+            Throwable error
+    ) {
+        String mappedStackTrace = CompileSupport.getDelegate().formatRuntimeStackTrace(engine, error);
+        engine.getRuntime().console.error(mappedStackTrace == null ? error : mappedStackTrace);
+        String guidance = PluginJavaPackageMessages.forErrorOfRun(error, engine.getRuntime());
+        if (guidance != null) {
+            engine.getRuntime().console.error(guidance);
+        }
+        return guidance;
+    }
+
+    @Nullable
+    private static String withGuidance(@Nullable String message, @Nullable String guidance) {
+        if (guidance == null) return message;
+        return message == null ? guidance : message + "\n" + guidance;
     }
 
     public Context getLanguageContext() {
@@ -145,23 +221,47 @@ public class ScriptEngineService {
         return mScriptExecutionObserver.removeScriptExecutionListener(listener);
     }
 
-    public ScriptExecution execute(ScriptExecutionTask task) {
-        ScriptExecution execution = executeInternal(task);
-        mScriptExecutions.put(execution.getId(), execution);
-        return execution;
+    /**
+     * Global execution listeners; all of them are process-wide or paired with an unregistration, none is added per script
+     * (docs/memory/ROADMAP.md P4.2). For the memory gate.
+     * zh-CN: 全局执行监听器数; 它们都是进程级的或与注销成对, 没有按脚本添加的 (docs/memory/ROADMAP.md P4.2). 供内存门禁使用.
+     */
+    public int getGlobalScriptExecutionListenerCount() {
+        return mScriptExecutionObserver.getListenerCount();
     }
 
-    private ScriptExecution executeInternal(ScriptExecutionTask task) {
+    public int getEngineLifecycleCallbackCount() {
+        return mEngineLifecycleObserver.count();
+    }
+
+    public ScriptExecution execute(ScriptExecutionTask task) {
+        if (task.getConfig().nodeLaunchStartedAtMs == 0L) {
+            task.getConfig().nodeLaunchStartedAtMs = android.os.SystemClock.elapsedRealtime();
+        }
         if (task.getListener() != null) {
             task.setExecutionListener(new ScriptExecutionObserver.Wrapper(mScriptExecutionObserver, task.getListener()));
         } else {
             task.setExecutionListener(mScriptExecutionObserver);
         }
         ScriptSource source = task.getSource();
+        if (task.getConfig().getUiContentHost() != null) {
+            // A ui-mode preview root replaces the Activity (3-Block Compose roadmap P10.2): the engine runs on the
+            // main thread like a ui script, and the execution stays registered until the preview session is released.
+            // zh-CN: ui 模式预览根容器取代 Activity (3-Block Compose 路线图 P10.2): 引擎像 ui 脚本一样在主线程运行, 执行保持注册直到预览会话释放.
+            var execution = new UiPreviewScriptExecution(mScriptEngineManager, task);
+            return startRegisteredExecution(mScriptExecutions, execution, execution::start);
+        }
         if (source instanceof JavaScriptSource src) {
+            if (JavaScriptSource.ENGINE_NODEJS.equals(src.getEngineName())) {
+                NodeJsRuntimePluginHost.prepareForExecution(mApplicationContext);
+            }
             int mode = src.getExecutionMode();
-            if ((mode & JavaScriptSource.EXECUTION_MODE_UI) != 0) {
-                return ScriptExecuteActivity.execute(mApplicationContext, mScriptEngineManager, task);
+            if ((mode & JavaScriptSource.EXECUTION_MODE_UI) != 0
+                    && !JavaScriptSource.ENGINE_BUN.equals(src.getEngineName())
+                    && !JavaScriptSource.ENGINE_QUICKJS.equals(src.getEngineName())) {
+                var execution = new ScriptExecuteActivity.ActivityScriptExecution(mScriptEngineManager, task);
+                return startRegisteredExecution(mScriptExecutions, execution,
+                        () -> ScriptExecuteActivity.start(mApplicationContext, execution));
             }
         }
         RunnableScriptExecution r;
@@ -172,8 +272,39 @@ public class ScriptEngineService {
             Log.d(TAG, "JavaScriptSource: false");
             r = new RunnableScriptExecution(mScriptEngineManager, task);
         }
-        new ThreadCompat(r).start();
-        return r;
+        return startRegisteredExecution(mScriptExecutions, r, () -> {
+            new ThreadCompat(r).start();
+            return true;
+        });
+    }
+
+    /** Publish before a launched Activity or worker can observe its ID; never hold the table lock while starting. */
+    static <T extends ScriptExecution> T startRegisteredExecution(
+            Map<Integer, ScriptExecution> executions, T execution, BooleanSupplier start) {
+        int id = execution.getId();
+        synchronized (executions) {
+            executions.put(id, execution);
+        }
+        boolean started = false;
+        try {
+            // An execution with a debugging request may be held until a frontend lets it start (3-Probe Debugger ROADMAP P1.7).
+            // zh-CN: 带调试请求的执行可能被持有, 直到前端放行 (3-Probe Debugger ROADMAP P1.7).
+            started = DebugHooks.startExecution(execution, start, () -> removeExecutionIfSame(executions, execution));
+            return execution;
+        } finally {
+            if (!started) {
+                removeExecutionIfSame(executions, execution);
+            }
+        }
+    }
+
+    private static void removeExecutionIfSame(Map<Integer, ScriptExecution> executions, ScriptExecution execution) {
+        int id = execution.getId();
+        synchronized (executions) {
+            if (executions.get(id) == execution) {
+                executions.remove(id);
+            }
+        }
     }
 
     @Nullable
@@ -210,7 +341,9 @@ public class ScriptEngineService {
     }
 
     public Collection<ScriptExecution> getScriptExecutions() {
-        return mScriptExecutions.values();
+        synchronized (mScriptExecutions) {
+            return new ArrayList<>(mScriptExecutions.values());
+        }
     }
 
     @Nullable
@@ -221,11 +354,23 @@ public class ScriptEngineService {
         return mScriptExecutions.get(id);
     }
 
+    public void removeScriptExecution(int id) {
+        mScriptExecutions.remove(id);
+    }
+
     private void emitEngineEvent(String eventName, ScriptEngine<? extends ScriptSource> engine, Object... args) {
         for (ScriptEngine<?> scriptEngine : getEngines()) {
             if (scriptEngine instanceof JavaScriptEngine jsEngine) {
-                ScriptRuntime runtime = jsEngine.getRuntime();
-                Engines.emit(runtime, eventName, engine, args);
+                try {
+                    ScriptRuntime runtime = jsEngine.getRuntime();
+                    // A runtime whose engines module the new script module layer has not built has no listener (roadmap P3.4);
+                    // emitting would only build the module of every running script.
+                    // zh-CN: 新脚本模块层尚未构建 engines 模块的运行时没有监听器 (P3.4); 发送事件只会为每个运行中的脚本构建该模块.
+                    if (runtime.isScriptModulePending("engines")) continue;
+                    Engines.emit(runtime, eventName, engine, args);
+                } catch (Exception e) {
+                    Log.w(TAG, "Failed to emit engine event: " + eventName + ", engine=" + scriptEngine, e);
+                }
             }
         }
     }
@@ -272,6 +417,12 @@ public class ScriptEngineService {
         void unregisterCallback(ScriptEngineManager.EngineLifecycleCallback callback) {
             synchronized (mEngineLifecycleCallbacks) {
                 mEngineLifecycleCallbacks.remove(callback);
+            }
+        }
+
+        int count() {
+            synchronized (mEngineLifecycleCallbacks) {
+                return mEngineLifecycleCallbacks.size();
             }
         }
     }

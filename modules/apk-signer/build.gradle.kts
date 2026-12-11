@@ -31,6 +31,11 @@ repositories {
 }
 
 dependencies {
+    // Signature verification, apksig and keystore reading live in apk-verifier (shared with the host);
+    // consumers of this module reach them through it.
+    // zh-CN: 签名校验, apksig 与密钥库读取位于 apk-verifier (与宿主共用); 本模块的使用方经它访问.
+    api(project(":modules:apk-verifier"))
+
     implementation(libs.appcompat)
     implementation(libs.material)
 
@@ -40,7 +45,11 @@ dependencies {
     //  ! |         +--- com.madgag.spongycastle:core:1.58.0.0
     //  ! |         \--- junit:junit:4.12 (*)
     //  # implementation("com.madgag.spongycastle:core:1.58.0.0")
-    implementation(libs.prov)
+    // The prov POM declares junit:junit:4.12 as a compile dependency; keep it out of the host APK.
+    // zh-CN: prov 的 POM 把 junit:junit:4.12 声明为编译依赖, 不能让它进入宿主 APK.
+    implementation(libs.prov) {
+        exclude(group = "junit")
+    }
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.test.ext.junit)

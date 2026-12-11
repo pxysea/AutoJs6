@@ -8,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.Html;
 import android.text.TextUtils;
@@ -60,8 +61,27 @@ import java.util.Locale;
 /** @author Aidan Follestad (afollestad) */
 public class MaterialDialog extends DialogBase implements View.OnClickListener, DefaultRvAdapter.InternalListCallback {
 
+    /** Colors of the action buttons which were given none; null for the accent color of the theme. */
+    @Nullable
+    static volatile DefaultActionColorProvider defaultActionColorProvider;
+
+    /** Colors of the controls and links which were given none; null for the accent color of the theme. */
+    @Nullable
+    static volatile DefaultWidgetColorProvider defaultWidgetColorProvider;
+
     protected final Builder builder;
     private final Handler handler;
+    @Nullable
+    final MaterialDialogThemeDelegate themeDelegate;
+    private boolean themeDelegateDismissed;
+    /** Shows the dialog inside another hierarchy instead of its own window; null for a normal dialog. */
+    @Nullable
+    private final MaterialDialogPresenter presenter;
+    /** True while {@link #presenter} shows the dialog. */
+    private boolean presented;
+    /** Mirrors of the window's cancel flags, which a presenter acts on itself. */
+    private boolean cancelsOnBack = true;
+    private boolean cancelsOnTouchOutside = true;
     protected ImageView icon;
     protected TextView title;
     protected TextView content;
@@ -76,6 +96,8 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
     TextView progressMinMax;
     TextView inputMinMax;
     CheckBox checkBoxPrompt;
+    /** Whether the controls took the color of {@link #defaultWidgetColorProvider}. */
+    boolean takesDefaultWidgetColor;
     MDButton positiveButton;
     MDButton neutralButton;
     MDButton negativeButton;
@@ -84,16 +106,71 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
     @SuppressLint("InflateParams")
     protected MaterialDialog(Builder builder) {
-        super(builder.context, DialogInit.getTheme(builder));
+        super(prepareBuilder(builder), DialogInit.getTheme(builder));
         handler = new Handler();
         this.builder = builder;
+        themeDelegate = builder.themeDelegate;
+        presenter = MaterialDialogThemeResolver.resolvePresenter(builder.context);
         final LayoutInflater inflater = LayoutInflater.from(builder.context);
         view = (MDRootLayout) inflater.inflate(DialogInit.getInflateLayout(builder), null);
         DialogInit.init(this);
+        if (themeDelegate != null) {
+            themeDelegate.onDialogCreated(this);
+        }
+    }
+
+    /** Sets where the action buttons which were given no color of their own take it from, for dialogs built from now on. */
+    public static void setDefaultActionColorProvider(@Nullable DefaultActionColorProvider provider) {
+        defaultActionColorProvider = provider;
+    }
+
+    /** Sets where the controls and links which were given no color of their own take it from, for dialogs built from now on. */
+    public static void setDefaultWidgetColorProvider(@Nullable DefaultWidgetColorProvider provider) {
+        defaultWidgetColorProvider = provider;
+    }
+
+    /** The background of the dialogs built with the context, unless their builder is given another one. */
+    @ColorInt
+    public static int getDefaultBackgroundColor(@NonNull Context context) {
+        return DialogInit.getDefaultBackgroundColor(context);
+    }
+
+    @NonNull
+    private static Context prepareBuilder(@NonNull Builder builder) {
+        MaterialDialogThemeDelegate delegate =
+                MaterialDialogThemeResolver.resolve(builder.context);
+        builder.themeDelegate = delegate;
+        if (delegate != null) {
+            builder.applyingThemeDelegate = true;
+            try {
+                delegate.onPrepareBuilder(builder);
+            } finally {
+                builder.applyingThemeDelegate = false;
+            }
+        }
+        return builder.context;
     }
 
     public final Builder getBuilder() {
         return builder;
+    }
+
+    /**
+     * Re-runs this dialog's scoped builder hook. This updates colors consumed by adapters which may
+     * create or rebind children after the dialog was initially built.
+     */
+    @UiThread
+    public final void refreshThemeFromDelegate() {
+        if (themeDelegate == null) {
+            return;
+        }
+        builder.applyingThemeDelegate = true;
+        try {
+            themeDelegate.onPrepareBuilder(builder);
+        } finally {
+            builder.applyingThemeDelegate = false;
+        }
+        DialogInit.updateActionButtonContrast(this);
     }
 
     public final void setTypeface(TextView target, Typeface t) {
@@ -440,9 +517,57 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         }
     }
 
+    /** The presenter that shows this dialog instead of a window, or null (see {@link MaterialDialogPresenter}). */
+    @Nullable
+    public final MaterialDialogPresenter getPresenter() {
+        return presenter;
+    }
+
+    @Override
+    public boolean isShowing() {
+        return presented || super.isShowing();
+    }
+
+    @Override
+    public void setCancelable(boolean flag) {
+        cancelsOnBack = flag;
+        super.setCancelable(flag);
+    }
+
+    @Override
+    public void setCanceledOnTouchOutside(boolean cancel) {
+        // The same rule as Dialog: cancelling on an outside touch makes the dialog cancelable.
+        if (cancel) {
+            cancelsOnBack = true;
+        }
+        cancelsOnTouchOutside = cancel;
+        super.setCanceledOnTouchOutside(cancel);
+    }
+
+    /** Whether the back key cancels the dialog ({@link #setCancelable(boolean)}), for a presenter. */
+    public final boolean cancelsOnBack() {
+        return cancelsOnBack;
+    }
+
+    /** Whether a touch outside the dialog cancels it, for a presenter. */
+    public final boolean cancelsOnTouchOutside() {
+        return cancelsOnBack && cancelsOnTouchOutside;
+    }
+
     @Override
     @UiThread
     public void show() {
+        if (presenter != null && Looper.myLooper() == Looper.getMainLooper()) {
+            if (presented) {
+                return;
+            }
+            if (presenter.presentDialog(this)) {
+                presented = true;
+                // What the window's show message would have done: keyboard, theme hook, the user's show listener.
+                onShow(this);
+                return;
+            }
+        }
         try {
             super.show();
         } catch (WindowManager.BadTokenException e) {
@@ -911,11 +1036,15 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
     @Override
     public final void onShow(DialogInterface dialog) {
+        themeDelegateDismissed = false;
         if (input != null) {
             DialogUtils.showKeyboard(this, builder);
             if (input.getText().length() > 0) {
                 input.setSelection(input.getText().length());
             }
+        }
+        if (themeDelegate != null) {
+            themeDelegate.onDialogShown(this);
         }
         super.onShow(dialog);
     }
@@ -977,10 +1106,39 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
     @Override
     public void dismiss() {
+        if (presented) {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                new Handler(Looper.getMainLooper()).post(this::dismiss);
+                return;
+            }
+            dismissPresented();
+            return;
+        }
         if (input != null) {
             DialogUtils.hideKeyboard(this, builder);
         }
         super.dismiss();
+        if (themeDelegate != null && !themeDelegateDismissed) {
+            themeDelegateDismissed = true;
+            themeDelegate.onDialogDismissed(this);
+        }
+    }
+
+    private void dismissPresented() {
+        presented = false;
+        if (input != null) {
+            DialogUtils.hideKeyboard(this, builder);
+        }
+        presenter.dismissPresentedDialog(this);
+        if (themeDelegate != null && !themeDelegateDismissed) {
+            themeDelegateDismissed = true;
+            themeDelegate.onDialogDismissed(this);
+        }
+        // A window dismissal notifies through a message, after the cancel message of cancel(); keep that order.
+        OnDismissListener listener = getDismissListenerInternal();
+        if (listener != null) {
+            new Handler(Looper.getMainLooper()).post(() -> listener.onDismiss(this));
+        }
     }
 
     enum ListType {
@@ -1093,6 +1251,10 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         protected int widgetColor;
         protected ColorStateList widgetColorStateList;
         protected ColorStateList choiceWidgetColor;
+        @Nullable
+        protected WidgetColorFactory widgetColorFactory;
+        @Nullable
+        protected WidgetColorFactory choiceWidgetColorFactory;
         protected ColorStateList positiveColor;
         protected ColorStateList negativeColor;
         protected ColorStateList neutralColor;
@@ -1109,6 +1271,7 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         protected boolean alwaysCallMultiChoiceCallback = false;
         protected boolean alwaysCallSingleChoiceCallback = false;
         protected Theme theme = Theme.LIGHT;
+        protected boolean themeSet = false;
         protected boolean cancelable = true;
         protected boolean canceledOnTouchOutside = true;
         protected float contentLineSpacingMultiplier = 1.2f;
@@ -1160,8 +1323,24 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         protected boolean positiveColorSet = false;
         protected boolean neutralColorSet = false;
         protected boolean negativeColorSet = false;
+        // Literal colors remain exact (including script-supplied colors). Theme/resource colors
+        // adapt to the actual dialog surface, which can differ from the Context's night mode.
+        protected boolean positiveColorAutoContrast = true;
+        protected boolean negativeColorAutoContrast = true;
+        protected boolean neutralColorAutoContrast = true;
         protected boolean widgetColorSet = false;
+        protected boolean linkColorSet = false;
         protected boolean dividerColorSet = false;
+
+        private boolean applyingThemeDelegate;
+        @Nullable
+        private MaterialDialogThemeDelegate themeDelegate;
+        @Nullable
+        private ColorStateList explicitPositiveColor;
+        @Nullable
+        private ColorStateList explicitNegativeColor;
+        @Nullable
+        private ColorStateList explicitNeutralColor;
 
         @DrawableRes
         protected int listSelector;
@@ -1651,17 +1830,25 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         }
 
         public Builder positiveColorRes(@ColorRes int colorRes) {
-            return positiveColor(DialogUtils.getActionTextColorStateList(this.context, colorRes));
+            positiveColor(DialogUtils.getActionTextColorStateList(this.context, colorRes));
+            this.positiveColorAutoContrast = true;
+            return this;
         }
 
         public Builder positiveColorAttr(@AttrRes int colorAttr) {
-            return positiveColor(
+            positiveColor(
                     DialogUtils.resolveActionTextColorStateList(this.context, colorAttr, null));
+            this.positiveColorAutoContrast = true;
+            return this;
         }
 
         public Builder positiveColor(@NonNull ColorStateList colorStateList) {
             this.positiveColor = colorStateList;
             this.positiveColorSet = true;
+            this.positiveColorAutoContrast = false;
+            if (!applyingThemeDelegate) {
+                this.explicitPositiveColor = colorStateList;
+            }
             return this;
         }
 
@@ -1692,17 +1879,25 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         }
 
         public Builder negativeColorRes(@ColorRes int colorRes) {
-            return negativeColor(DialogUtils.getActionTextColorStateList(this.context, colorRes));
+            negativeColor(DialogUtils.getActionTextColorStateList(this.context, colorRes));
+            this.negativeColorAutoContrast = true;
+            return this;
         }
 
         public Builder negativeColorAttr(@AttrRes int colorAttr) {
-            return negativeColor(
+            negativeColor(
                     DialogUtils.resolveActionTextColorStateList(this.context, colorAttr, null));
+            this.negativeColorAutoContrast = true;
+            return this;
         }
 
         public Builder negativeColor(@NonNull ColorStateList colorStateList) {
             this.negativeColor = colorStateList;
             this.negativeColorSet = true;
+            this.negativeColorAutoContrast = false;
+            if (!applyingThemeDelegate) {
+                this.explicitNegativeColor = colorStateList;
+            }
             return this;
         }
 
@@ -1733,17 +1928,25 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         }
 
         public Builder neutralColorRes(@ColorRes int colorRes) {
-            return neutralColor(DialogUtils.getActionTextColorStateList(this.context, colorRes));
+            neutralColor(DialogUtils.getActionTextColorStateList(this.context, colorRes));
+            this.neutralColorAutoContrast = true;
+            return this;
         }
 
         public Builder neutralColorAttr(@AttrRes int colorAttr) {
-            return neutralColor(
+            neutralColor(
                     DialogUtils.resolveActionTextColorStateList(this.context, colorAttr, null));
+            this.neutralColorAutoContrast = true;
+            return this;
         }
 
         public Builder neutralColor(@NonNull ColorStateList colorStateList) {
             this.neutralColor = colorStateList;
             this.neutralColorSet = true;
+            this.neutralColorAutoContrast = false;
+            if (!applyingThemeDelegate) {
+                this.explicitNeutralColor = colorStateList;
+            }
             return this;
         }
 
@@ -1766,6 +1969,7 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
         public Builder linkColor(@NonNull ColorStateList colorStateList) {
             this.linkColor = colorStateList;
+            this.linkColorSet = true;
             return this;
         }
 
@@ -1923,6 +2127,7 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
         public Builder widgetColor(@ColorInt int color) {
             this.widgetColor = color;
+            this.widgetColorFactory = null;
             this.widgetColorSet = true;
             return this;
         }
@@ -1930,6 +2135,14 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         public Builder widgetColor(ColorStateList colorStateList) {
             this.widgetColor = colorStateList.getDefaultColor();
             this.widgetColorStateList = colorStateList;
+            this.widgetColorFactory = null;
+            this.widgetColorSet = true;
+            return this;
+        }
+
+        /** The color of the controls on the background of the dialog, in place of {@link #widgetColor(ColorStateList)}. */
+        public Builder widgetColors(@NonNull WidgetColorFactory factory) {
+            this.widgetColorFactory = factory;
             this.widgetColorSet = true;
             return this;
         }
@@ -1944,6 +2157,13 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
         public Builder choiceWidgetColor(@Nullable ColorStateList colorStateList) {
             this.choiceWidgetColor = colorStateList;
+            this.choiceWidgetColorFactory = null;
+            return this;
+        }
+
+        /** The color of the choices on the background of the dialog, in place of {@link #choiceWidgetColor(ColorStateList)}. */
+        public Builder choiceWidgetColors(@NonNull WidgetColorFactory factory) {
+            this.choiceWidgetColorFactory = factory;
             return this;
         }
 
@@ -2001,7 +2221,23 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
 
         public Builder theme(@NonNull Theme theme) {
             this.theme = theme;
+            this.themeSet = true;
             return this;
+        }
+
+        @Nullable
+        public ColorStateList getExplicitPositiveColor() {
+            return explicitPositiveColor;
+        }
+
+        @Nullable
+        public ColorStateList getExplicitNegativeColor() {
+            return explicitNegativeColor;
+        }
+
+        @Nullable
+        public ColorStateList getExplicitNeutralColor() {
+            return explicitNeutralColor;
         }
 
         public Builder cancelable(boolean cancelable) {
@@ -2272,7 +2508,20 @@ public class MaterialDialog extends DialogBase implements View.OnClickListener, 
         }
     }
 
-    public record OptionMenuItemSpec(String title, OnClickListener onClickListener) {
+    /**
+     * An entry of the title options menu. A non-null {@code checked} renders a checkable entry whose
+     * check box follows the widget color of the dialog when one was set, or else the default one
+     * ({@link DefaultWidgetColorProvider}).
+     * <p>
+     * zh-CN: 标题选项菜单中的一项. {@code checked} 非 null 时显示为可勾选项, 复选框随对话框设置的 widget 颜色着色, 没有设置时随默认颜色
+     * ({@link DefaultWidgetColorProvider}) 着色.
+     */
+    public record OptionMenuItemSpec(String title, OnClickListener onClickListener, @Nullable Boolean checked) {
+
+        public OptionMenuItemSpec(String title, OnClickListener onClickListener) {
+            this(title, onClickListener, null);
+        }
+
         public interface OnClickListener {
             void onClick(MaterialDialog dialog);
         }

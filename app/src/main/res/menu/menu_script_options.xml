@@ -3,17 +3,32 @@
     xmlns:android="http://schemas.android.com/apk/res/android">
 
     <item
+        android:id="@+id/action_info"
+        android:title="@string/text_info" />
+    <item
+        android:id="@+id/action_favorite"
+        android:title="@string/text_add_to_favorites" />
+    <item
         android:id="@+id/action_move_to"
         android:title="@string/text_move_to" />
     <item
+        android:id="@+id/action_move_to_other_pane"
+        android:title="@string/text_move_to_other_pane" />
+    <item
         android:id="@+id/action_copy_to"
         android:title="@string/text_copy_to" />
+    <item
+        android:id="@+id/action_copy_to_other_pane"
+        android:title="@string/text_copy_to_other_pane" />
     <item
         android:id="@+id/action_rename"
         android:title="@string/text_rename" />
     <item
         android:id="@+id/action_delete"
         android:title="@string/text_delete" />
+    <item
+        android:id="@+id/action_copy_path"
+        android:title="@string/text_copy_path" />
     <item
         android:id="@+id/action_version_history"
         android:title="@string/text_version_history" />
@@ -36,7 +51,26 @@
         android:id="@+id/action_open_by_other_apps"
         android:title="@string/text_open_by_other_apps" />
     <item
+        android:id="@+id/action_edit_by_other_apps"
+        android:title="@string/text_edit_by_other_apps" />
+    <item
         android:id="@+id/action_run_repeatedly"
         android:title="@string/text_run_repeatedly" />
+    <item
+        android:id="@+id/action_floating_run"
+        android:title="@string/text_floating_run" />
+    <item
+        android:id="@+id/action_debug_run"
+        android:title="@string/text_debug_run" />
+    <item
+        android:id="@+id/action_run_with_autojs4"
+        android:title="@string/text_run_with_autojs4" />
+    <item
+        android:id="@+id/action_compare_with_autojs4"
+        android:title="@string/text_compare_with_autojs4" />
+    <!-- The last item of the preset group "More" (docs/explorer/ROADMAP.md D20); ExplorerMenuLayout arranges the items. -->
+    <item
+        android:id="@+id/action_customize_menu"
+        android:title="@string/text_explorer_customize_menu" />
 
 </menu>

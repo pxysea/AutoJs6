@@ -1,10 +1,18 @@
 package org.autojs.autojs.tool;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import androidx.core.app.NotificationCompat;
 import org.autojs.autojs.util.ForegroundServiceUtils;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 
 import static org.autojs.autojs.util.ForegroundServiceUtils.FOREGROUND_SERVICE_TYPE_UNKNOWN;
 import static org.autojs.autojs.util.StringUtils.str;
@@ -22,6 +30,8 @@ public class ForegroundServiceCreator {
     public String serviceDescription;
     public String notificationTitle;
     public String notificationContent;
+    public List<NotificationCompat.Action> notificationActions = Collections.emptyList();
+    private long notificationWhen;
 
     private static class Creator {
         Intent intent;
@@ -81,16 +91,42 @@ public class ForegroundServiceCreator {
                 serviceName,
                 serviceDescription);
 
+        notificationWhen = System.currentTimeMillis();
         Notification notification = ForegroundServiceUtils.getNotification(service,
                 intent,
                 className,
                 notificationTitle,
-                notificationContent);
+                notificationContent,
+                notificationActions,
+                notificationWhen);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && foregroundServiceType != FOREGROUND_SERVICE_TYPE_UNKNOWN) {
             service.startForeground(notificationId, notification, foregroundServiceType);
         } else {
             service.startForeground(notificationId, notification);
+        }
+    }
+
+    /**
+     * Replaces the text of the notification of the started foreground service, keeping its time and buttons and without alerting
+     * again (for example the capturers of the screen capture service, docs/issues/ROADMAP.md P23, D23). Does nothing before
+     * {@link #startForeground(int)}.
+     * zh-CN: 替换已启动前台服务的通知正文, 保留通知时间与按钮, 不再次提醒 (例如截图服务的捕获者, docs/issues/ROADMAP.md P23, D23).
+     * 在 {@link #startForeground(int)} 之前调用时不做任何事.
+     */
+    public void updateNotificationContent(String content) {
+        if (notificationWhen == 0L || Objects.equals(content, notificationContent)) return;
+        notificationContent = content;
+        Notification notification = ForegroundServiceUtils.getNotification(service,
+                intent,
+                className,
+                notificationTitle,
+                notificationContent,
+                notificationActions,
+                notificationWhen);
+        NotificationManager manager = (NotificationManager) service.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) {
+            manager.notify(notificationId, notification);
         }
     }
 
@@ -108,6 +144,7 @@ public class ForegroundServiceCreator {
         private String serviceDescription;
         private String notificationTitle;
         private String notificationContent;
+        private final List<NotificationCompat.Action> notificationActions = new ArrayList<>();
 
         public Builder(Service context) {
             this.service = context;
@@ -164,11 +201,22 @@ public class ForegroundServiceCreator {
             return this;
         }
 
+        /**
+         * Adds a button to the notification (for example the "stop" of the screen capture service).
+         * zh-CN: 为通知添加一个按钮 (例如截图服务的 "停止").
+         */
+        public Builder addNotificationAction(NotificationCompat.Action action) {
+            this.notificationActions.add(action);
+            return this;
+        }
+
         public ForegroundServiceCreator create() {
-            return new ForegroundServiceCreator(new Creator(className,
+            ForegroundServiceCreator creator = new ForegroundServiceCreator(new Creator(className,
                     intent,
                     new Creator.Service(service, serviceName, serviceDescription),
                     new Creator.Notification(notificationId, notificationTitle, notificationContent)));
+            creator.notificationActions = Collections.unmodifiableList(new ArrayList<>(notificationActions));
+            return creator;
         }
     }
 

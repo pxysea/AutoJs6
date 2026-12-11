@@ -7,46 +7,63 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.View
 import android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
 import android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 import android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.drawable.toDrawable
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isNotEmpty
 import org.autojs.autojs.AbstractAutoJs.Companion.isInrt
 import org.autojs.autojs.annotation.ScriptInterface
 import org.autojs.autojs.app.OnActivityResultDelegate
 import org.autojs.autojs.core.eventloop.EventEmitter
 import org.autojs.autojs.core.eventloop.SimpleEvent
+import org.autojs.autojs.core.plugin.compose.ComposeActivityInsets
+import org.autojs.autojs.core.plugin.compose.ComposeInsetsHost
+import org.autojs.autojs.core.plugin.typescript.TypeScriptPreparation
+import org.autojs.autojs.core.ui.UiContentHost
 import org.autojs.autojs.engine.JavaScriptEngine
 import org.autojs.autojs.engine.LoopBasedJavaScriptEngine
 import org.autojs.autojs.engine.LoopBasedJavaScriptEngine.ExecuteCallback
 import org.autojs.autojs.engine.ScriptEngine
+import org.autojs.autojs.engine.compile.CompileSupport
 import org.autojs.autojs.engine.ScriptEngineManager
 import org.autojs.autojs.engine.ScriptEngineService
 import org.autojs.autojs.execution.ScriptExecution.AbstractScriptExecution
 import org.autojs.autojs.inrt.autojs.LoopBasedJavaScriptEngineWithDecryption
+import org.autojs.autojs.lang.ThreadCompat
 import org.autojs.autojs.runtime.ScriptRuntime
 import org.autojs.autojs.script.ScriptSource
 import org.autojs.autojs.util.IntentUtils.startSafely
 import org.autojs.autojs.util.ViewUtils
 import org.autojs.autojs6.R
 import org.mozilla.javascript.ContinuationPending
+import java.io.Closeable
 
 /**
  * Created by Stardust on Feb 5, 2017.
  * Modified by SuperMonster003 as of Jan 20, 2026.
  */
-class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.DelegateHost {
+class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.DelegateHost, ComposeInsetsHost, UiContentHost {
+
+    // UiContentHost: the Activity window hosts `ui.layout` content; showContent is the Activity's own setContentView.
+    // zh-CN: UiContentHost: Activity 窗口承载 `ui.layout` 内容; showContent 即 Activity 自身的 setContentView.
+    override val inflaterContext: Context get() = this
+    override val contentParent: ViewGroup get() = window.decorView as ViewGroup
+    override val contentRoot: ViewGroup? get() = findViewById(android.R.id.content)
+    override val hostWindow: Window get() = window
+    override fun showContent(view: View) = setContentView(view)
 
     private val mOnBackPressedCallback = object : OnBackPressedCallback(true) {
 
@@ -74,22 +91,24 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
     private var mExecutionListener: ScriptExecutionListener? = null
     private var mScriptSource: ScriptSource? = null
     private var mResult: Any? = null
+    private var mPreparationThread: ThreadCompat? = null
+    private var mTypeScriptPreparationTiming: TypeScriptPreparationTiming? = null
+    private var mIsResumed = false
+    private lateinit var mComposeInsets: ComposeActivityInsets
 
     private val mMediator = OnActivityResultDelegate.Mediator()
 
-    private lateinit var mScriptEngine: ScriptEngine<*>
+    private var mScriptEngine: ScriptEngine<*>? = null
+    private var mEventEmitter: EventEmitter? = null
     private lateinit var mScriptExecution: ActivityScriptExecution
 
     @ScriptInterface
-    lateinit var eventEmitter: EventEmitter
-        private set
+    val eventEmitter: EventEmitter
+        get() = mEventEmitter ?: throw UninitializedPropertyAccessException("The event emitter is not created yet or already released")
 
     @ScriptInterface
     val emitter: EventEmitter?
-        get() = when {
-            ::eventEmitter.isInitialized -> eventEmitter
-            else -> null
-        }
+        get() = mEventEmitter
 
     // FIXME by Stardust on Mar 16, 2018.
     //  ! 如果 Activity 被回收则得不到改进.
@@ -115,11 +134,7 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
 
         @Suppress("DEPRECATION")
         ViewUtils.appendSystemUiVisibility(this, SYSTEM_UI_FLAG_LAYOUT_STABLE or SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { v, insets ->
-            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(0, sysBars.top, 0, sysBars.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
+        mComposeInsets = ComposeActivityInsets(window, findViewById(android.R.id.content))
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             ViewUtils.setNavigationBarBackgroundColor(this, getColor(R.color.black_alpha_44))
         }
@@ -137,20 +152,77 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
             return
         }
         mScriptExecution = execution
-        mScriptSource = mScriptExecution.source
-        mScriptEngine = mScriptExecution.createEngine(this)
         mExecutionListener = mScriptExecution.listener
-        mRuntime = (mScriptEngine as JavaScriptEngine?)!!.runtime.also { rt ->
-            eventEmitter = EventEmitter(rt.bridges)
+        val source = mScriptExecution.source
+        mScriptSource = source
+        if (TypeScriptPreparation.requiresPreparation(source)) {
+            prepareTypeScriptAndRun(source, savedInstanceState)
+        } else {
+            initializeAndRun(source, savedInstanceState)
         }
-        runScript()
-        emit("create", savedInstanceState)
     }
 
-    private fun runScript() {
+    private fun prepareTypeScriptAndRun(source: ScriptSource, savedInstanceState: Bundle?) {
+        mPreparationThread = ThreadCompat(
+            Runnable {
+                try {
+                    val prepareStartedAt = SystemClock.elapsedRealtime()
+                    val prepared = CompileSupport.delegate.prepare(applicationContext, source)
+                    val preparedAt = SystemClock.elapsedRealtime()
+                    runOnUiThread {
+                        mPreparationThread = null
+                        if (!isFinishing && !isDestroyed) {
+                            mTypeScriptPreparationTiming = TypeScriptPreparationTiming(
+                                prepareMs = preparedAt - prepareStartedAt,
+                                dispatchMs = SystemClock.elapsedRealtime() - preparedAt,
+                            )
+                            initializeAndRun(prepared, savedInstanceState)
+                        }
+                    }
+                } catch (error: Throwable) {
+                    runOnUiThread {
+                        mPreparationThread = null
+                        if (!isFinishing && !isDestroyed) {
+                            onException(error)
+                        }
+                    }
+                }
+            },
+            "TypeScriptUiPreparation-${mScriptExecution.id}",
+        ).also(ThreadCompat::start)
+    }
+
+    private fun initializeAndRun(source: ScriptSource, savedInstanceState: Bundle?) {
         try {
-            prepare()
-            doExecution()
+            mScriptSource = source
+            val engineCreateStartedAt = SystemClock.elapsedRealtime()
+            val engine = mScriptExecution.createEngine(this, source).also { mScriptEngine = it }
+            mTypeScriptPreparationTiming?.let { timing ->
+                mTypeScriptPreparationTiming = null
+                CompileSupport.delegate.reportPreparation(
+                    CompileSupport.PREPARATION_ENTRY_ACTIVITY,
+                    timing.prepareMs,
+                    SystemClock.elapsedRealtime() - engineCreateStartedAt,
+                    timing.dispatchMs,
+                )
+            }
+            mRuntime = (engine as JavaScriptEngine?)!!.runtime.also { runtime ->
+                mEventEmitter = EventEmitter(runtime.bridges)
+            }
+            runScript(engine)
+            emit("create", savedInstanceState)
+            if (mIsResumed) {
+                emit("resume")
+            }
+        } catch (error: Throwable) {
+            onException(error)
+        }
+    }
+
+    private fun runScript(engine: ScriptEngine<*>) {
+        try {
+            prepare(engine)
+            doExecution(engine)
         } catch (pending: ContinuationPending) {
             pending.printStackTrace()
         } catch (e: Exception) {
@@ -163,15 +235,15 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
         super.finish()
     }
 
-    private fun prepare() {
-        mScriptEngine.put("activity", this)
-        mScriptEngine.setTag("activity", this)
-        mScriptEngine.setTag(ScriptEngine.TAG_ENV_PATH, mScriptExecution.config.envPath)
-        mScriptEngine.setTag(ScriptEngine.TAG_WORKING_DIRECTORY, mScriptExecution.config.workingDirectory)
-        mScriptEngine.init()
+    private fun prepare(engine: ScriptEngine<*>) {
+        engine.put("activity", this)
+        engine.setTag("activity", this)
+        engine.setTag(ScriptEngine.TAG_ENV_PATH, mScriptExecution.config.envPath)
+        engine.setTag(ScriptEngine.TAG_WORKING_DIRECTORY, mScriptExecution.config.workingDirectory)
+        engine.init()
     }
 
-    private fun doExecution() {
+    private fun doExecution(engine: ScriptEngine<*>) {
         val executeCallback = object : ExecuteCallback {
             override fun onResult(r: Any?) {
                 mResult = r
@@ -182,19 +254,19 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
             }
         }
 
-        mScriptEngine.setTag(ScriptEngine.TAG_SOURCE, mScriptSource)
+        engine.setTag(ScriptEngine.TAG_SOURCE, mScriptSource)
         mExecutionListener!!.onStart(mScriptExecution)
 
         if (!isInrt) {
-            (mScriptEngine as LoopBasedJavaScriptEngine).execute(mScriptSource, executeCallback)
+            (engine as LoopBasedJavaScriptEngine).execute(mScriptSource, executeCallback)
         } else {
-            (mScriptEngine as LoopBasedJavaScriptEngineWithDecryption).execute(mScriptSource, executeCallback)
+            (engine as LoopBasedJavaScriptEngineWithDecryption).execute(mScriptSource, executeCallback)
         }
     }
 
     override fun finish() {
-        if (::mScriptEngine.isInitialized) {
-            mScriptEngine.uncaughtException
+        mScriptEngine?.let { engine ->
+            engine.uncaughtException
                 ?.let { onException(it) }
                 ?: mExecutionListener?.onSuccess(mScriptExecution, mResult)
         }
@@ -205,16 +277,40 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
         super.onDestroy()
         Log.d(LOG_TAG, "onDestroy")
 
-        if (::mScriptEngine.isInitialized) {
-            mScriptEngine.put("activity", null)
-            mScriptEngine.setTag("activity", null)
-            mScriptEngine.destroy()
+        mPreparationThread?.interrupt()
+        mPreparationThread = null
+        mRuntime?.loopers?.waitWhenIdle(false)
+
+        mScriptEngine?.let { engine ->
+            try {
+                engine.put("activity", null)
+                engine.setTag("activity", null)
+                engine.destroy()
+            } finally {
+                if (::mScriptExecution.isInitialized) {
+                    mScriptExecution.clearEngine(engine)
+                }
+            }
         }
 
-        mRuntime?.run {
-            loopers.waitWhenIdle(false)
+        // destroy() has run ScriptRuntime.onExit, so the runtime has ended: WebView 111 (API 33) keeps the destroyed window
+        // through a JNI global reference, and these fields and the script's views (their event emitters reach the engine)
+        // made it keep the runtime too (docs/memory/ROADMAP.md appendix C Q48).
+        // zh-CN: destroy() 已执行 ScriptRuntime.onExit, runtime 已结束: WebView 111 (API 33) 以 JNI 全局引用保留已销毁的窗口,
+        // 这些字段与脚本的视图 (其事件发射器可达引擎) 曾使其连带保留 runtime (docs/memory/ROADMAP.md 附录 C Q48).
+        contentRoot?.removeAllViews()
+        mScriptEngine = null
+        mEventEmitter = null
+        mRuntime = null
+        mExecutionListener = null
+        mScriptSource = null
+        mResult = null
+        if (::mScriptExecution.isInitialized) {
+            ScriptEngineService.getInstance().removeScriptExecution(mScriptExecution.id)
         }
     }
+
+    override fun acquireComposeInsets(): Closeable = mComposeInsets.acquire()
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -223,13 +319,19 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
     }
 
     override fun onPause() {
-        emit("pause")
+        if (mEventEmitter != null) {
+            emit("pause")
+        }
+        mIsResumed = false
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
-        emit("resume")
+        mIsResumed = true
+        if (mEventEmitter != null) {
+            emit("resume")
+        }
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
@@ -271,7 +373,7 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
         event ?: return
         try {
             mRuntime?.events?.emit(event, *args)
-            eventEmitter.emit(event, *args)
+            emitter?.emit(event, *args)
         } catch (e: Exception) {
             mRuntime?.exit(e)
         }
@@ -286,13 +388,25 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
         task: ScriptExecutionTask?,
     ) : AbstractScriptExecution(task) {
         private var mScriptEngine: ScriptEngine<*>? = null
+        var isActivityStarted = false
+            private set
 
         @Suppress("unused", "UNUSED_PARAMETER")
-        fun createEngine(activity: Activity?): ScriptEngine<*> {
+        fun createEngine(activity: Activity?, source: ScriptSource = this.source): ScriptEngine<*> {
             mScriptEngine?.forceStop()
             return mScriptEngineManager.createEngineOfSourceOrThrow(source, id)
                 .apply { setTag(ExecutionConfig.tag, config) }
                 .also { mScriptEngine = it }
+        }
+
+        fun markActivityStarted() {
+            isActivityStarted = true
+        }
+
+        fun clearEngine(engine: ScriptEngine<*>? = null) {
+            if (engine == null || mScriptEngine === engine) {
+                mScriptEngine = null
+            }
         }
 
         override fun getEngine() = mScriptEngine
@@ -303,13 +417,22 @@ class ScriptExecuteActivity : AppCompatActivity(), OnActivityResultDelegate.Dele
         private val EXTRA_EXECUTION_ID = ScriptExecuteActivity::class.java.name + ".execution_id"
 
         @JvmStatic
-        fun execute(context: Context, manager: ScriptEngineManager, task: ScriptExecutionTask): ActivityScriptExecution {
-            val execution = ActivityScriptExecution(manager, task)
-            Intent(context, ScriptExecuteActivity::class.java)
+        fun start(context: Context, execution: ActivityScriptExecution): Boolean {
+            // ScriptEngineService publishes this execution before Android can run onCreate.
+            val started = Intent(context, ScriptExecuteActivity::class.java)
                 .putExtra(EXTRA_EXECUTION_ID, execution.id)
-                .addFlags(task.config.intentFlags)
+                .addFlags(execution.config.intentFlags)
                 .startSafely(context)
-            return execution
+            if (started) {
+                execution.markActivityStarted()
+            }
+            return started
         }
     }
 }
+
+/** Timing captured by the TypeScript preparation thread for the execution performance line. */
+private class TypeScriptPreparationTiming(
+    val prepareMs: Long,
+    val dispatchMs: Long,
+)

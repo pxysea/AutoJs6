@@ -10,12 +10,13 @@ import com.afollestad.materialdialogs.Theme;
 
 import org.autojs.autojs.annotation.ScriptInterface;
 import org.autojs.autojs.annotation.ScriptVariable;
+import org.autojs.autojs.core.ui.UiContentHost;
 import org.autojs.autojs.core.ui.dialog.BlockedMaterialDialog;
 import org.autojs.autojs.core.ui.dialog.JsDialogBuilder;
 import org.autojs.autojs.runtime.ScriptRuntime;
 import org.autojs.autojs.util.ArrayUtils;
 import org.autojs.autojs6.R;
-import org.mozilla.javascript.BaseFunction;
+import org.mozilla.javascript.Callable;
 
 /**
  * Created by Stardust on May 8, 2017.
@@ -33,7 +34,7 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object rawInput(String title, String prefill, BaseFunction callback) {
+    public Object rawInput(String title, String prefill, Callable callback) {
         return ((BlockedMaterialDialog.Builder) dialogBuilder(callback)
                 .input(null, prefill, true)
                 .title(title))
@@ -41,7 +42,7 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object alert(String title, String content, BaseFunction callback) {
+    public Object alert(String title, String content, Callable callback) {
         MaterialDialog.Builder builder = dialogBuilder(callback)
                 .alert()
                 .title(title)
@@ -53,7 +54,7 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object confirm(String title, String content, BaseFunction callback) {
+    public Object confirm(String title, String content, Callable callback) {
         MaterialDialog.Builder builder = dialogBuilder(callback)
                 .confirm()
                 .title(title)
@@ -73,7 +74,7 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object select(String title, String[] items, BaseFunction callback) {
+    public Object select(String title, String[] items, Callable callback) {
         return ((BlockedMaterialDialog.Builder) dialogBuilder(callback)
                 .itemsCallback()
                 .title(title)
@@ -82,7 +83,7 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object singleChoice(String title, int selectedIndex, String[] items, BaseFunction callback) {
+    public Object singleChoice(String title, int selectedIndex, String[] items, Callable callback) {
         return ((BlockedMaterialDialog.Builder) dialogBuilder(callback)
                 .itemsCallbackSingleChoice(selectedIndex)
                 .title(title)
@@ -92,7 +93,7 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object multiChoice(String title, int[] indices, String[] items, BaseFunction callback) {
+    public Object multiChoice(String title, int[] indices, String[] items, Callable callback) {
         return ((BlockedMaterialDialog.Builder) dialogBuilder(callback)
                 .itemsCallbackMultiChoice(ArrayUtils.box(indices))
                 .title(title)
@@ -102,60 +103,70 @@ public class Dialogs {
     }
 
     @ScriptInterface
-    public Object selectFile(String title, String prefill, BaseFunction callback) {
+    public Object selectFile(String title, String prefill, Callable callback) {
         return ((BlockedMaterialDialog.Builder) dialogBuilder(callback)
                 .input(null, prefill, true)
                 .title(title))
                 .showAndGet();
     }
 
-    private BlockedMaterialDialog.Builder dialogBuilder(BaseFunction callback) {
-        Context context = mRuntime.app.getCurrentActivity();
-        if (context == null || ((Activity) context).isFinishing()) {
-            context = getContext();
-        }
+    private BlockedMaterialDialog.Builder dialogBuilder(Callable callback) {
+        Context context = hostContext();
         return (BlockedMaterialDialog.Builder) new BlockedMaterialDialog.Builder(context, mRuntime, callback)
                 .theme(Theme.LIGHT);
     }
 
     @ScriptInterface
     public JsDialogBuilder newBuilder() {
-        Context context = mRuntime.app.getCurrentActivity();
-        if (context == null || ((Activity) context).isFinishing()) {
-            context = getContext();
-        }
+        Context context = hostContext();
         return new JsDialogBuilder(context, mRuntime)
                 .theme(Theme.LIGHT);
     }
 
+    /**
+     * The context of a new dialog: the dialog context of a ui-mode preview run (its dialogs show inside the preview,
+     * contract v4), otherwise the current Activity, otherwise the themed application context.
+     */
+    private Context hostContext() {
+        Context hosted = UiContentHost.dialogContextOf(mRuntime);
+        if (hosted != null) {
+            return hosted;
+        }
+        Context context = mRuntime.app.getCurrentActivity();
+        if (context == null || ((Activity) context).isFinishing()) {
+            context = getContext();
+        }
+        return context;
+    }
+
     public class NonUiDialogs {
 
-        public String rawInput(String title, String prefill, BaseFunction callback) {
+        public String rawInput(String title, String prefill, Callable callback) {
             return (String) Dialogs.this.rawInput(title, prefill, callback);
         }
 
         @ScriptInterface
-        public boolean confirm(String title, String content, BaseFunction callback) {
+        public boolean confirm(String title, String content, Callable callback) {
             return (boolean) Dialogs.this.confirm(title, content, callback);
         }
 
         @ScriptInterface
-        public int select(String title, String[] items, BaseFunction callback) {
+        public int select(String title, String[] items, Callable callback) {
             return (Integer) Dialogs.this.select(title, items, callback);
         }
 
         @ScriptInterface
-        public int singleChoice(String title, int selectedIndex, String[] items, BaseFunction callback) {
+        public int singleChoice(String title, int selectedIndex, String[] items, Callable callback) {
             return (int) Dialogs.this.singleChoice(title, selectedIndex, items, callback);
         }
 
         @ScriptInterface
-        public int[] multiChoice(String title, int[] indices, String[] items, BaseFunction callback) {
+        public int[] multiChoice(String title, int[] indices, String[] items, Callable callback) {
             return (int[]) Dialogs.this.multiChoice(title, indices, items, callback);
         }
 
         @ScriptInterface
-        public Object alert(String title, String content, BaseFunction callback) {
+        public Object alert(String title, String content, Callable callback) {
             return Dialogs.this.alert(title, content, callback);
         }
 

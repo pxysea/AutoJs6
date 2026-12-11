@@ -1,14 +1,14 @@
 package org.autojs.autojs.runtime.api
 
 import android.os.Looper
-import android.os.SystemClock
 import org.autojs.autojs.concurrent.VolatileBox
 import org.autojs.autojs.core.looper.Timer
 import org.autojs.autojs.core.looper.Timer.Companion.getTimerId
 import org.autojs.autojs.core.looper.TimerThread
 import org.autojs.autojs.runtime.ScriptRuntime
+import org.autojs.autojs.runtime.resource.RuntimeResourceScope.Stage
 import org.autojs.autojs.util.RhinoUtils.isUiThread
-import org.mozilla.javascript.BaseFunction
+import org.mozilla.javascript.Callable
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,6 +38,8 @@ class Timers(scriptRuntime: ScriptRuntime) {
     init {
         mainTimer = Timer(scriptRuntime, maxCallbackUptimeMillisForAllThreads, TIMER_ID_MAIN)
         mUiTimer = Timer(scriptRuntime, maxCallbackUptimeMillisForAllThreads, Looper.getMainLooper(), TIMER_ID_UI)
+        mUiTimer.onPendingCallbacksChanged = mainTimer::wakeForIdleCheck
+        scriptRuntime.resourceScope.own(Stage.TIMERS, "timers.recycle") { recycle() }
     }
 
     fun getTimerForThread(thread: Thread): Timer? = when {
@@ -52,6 +54,16 @@ class Timers(scriptRuntime: ScriptRuntime) {
         }
     }
 
+    /**
+     * The timer that runs on [thread], whichever thread asks (for [getTimerForThread] the UI timer depends on the calling thread).
+     * zh-CN: 运行在 [thread] 上的 timer, 与调用线程无关 ([getTimerForThread] 的 UI timer 取决于调用线程).
+     */
+    fun timerOfThread(thread: Thread): Timer? = when (thread) {
+        mThreads.mainThread -> mainTimer
+        Looper.getMainLooper().thread -> mUiTimer
+        else -> TimerThread.getTimerForThread(thread)
+    }
+
     fun getTimerForId(id: Double): Timer? {
         return when (val timerId = getTimerId(id)) {
             TIMER_ID_MAIN -> mainTimer
@@ -60,11 +72,11 @@ class Timers(scriptRuntime: ScriptRuntime) {
         }
     }
 
-    fun setTimeout(callback: BaseFunction, delay: Long, vararg args: Any?): Double {
+    fun setTimeout(callback: Callable, delay: Long, vararg args: Any?): Double {
         return mTimerForCurrentOrMainThread.setTimeout(callback, delay, *args)
     }
 
-    fun setTimeout(callback: BaseFunction): Double {
+    fun setTimeout(callback: Callable): Double {
         return setTimeout(callback, 1)
     }
 
@@ -72,11 +84,11 @@ class Timers(scriptRuntime: ScriptRuntime) {
         return getTimerForId(id)?.clearTimeout(id) == true
     }
 
-    fun setInterval(callback: BaseFunction, interval: Long, vararg args: Any?): Double {
+    fun setInterval(callback: Callable, interval: Long, vararg args: Any?): Double {
         return mTimerForCurrentOrMainThread.setInterval(callback, interval, *args)
     }
 
-    fun setInterval(callback: BaseFunction): Double {
+    fun setInterval(callback: Callable): Double {
         return setInterval(callback, 1)
     }
 
@@ -84,7 +96,7 @@ class Timers(scriptRuntime: ScriptRuntime) {
         return getTimerForId(id)?.clearInterval(id) == true
     }
 
-    fun setImmediate(callback: BaseFunction, vararg args: Any?): Double {
+    fun setImmediate(callback: Callable, vararg args: Any?): Double {
         return mTimerForCurrentOrMainThread.setImmediate(callback, *args)
     }
 
@@ -94,29 +106,23 @@ class Timers(scriptRuntime: ScriptRuntime) {
 
     fun recycle() {
         mainTimer.removeAllCallbacks()
+        mUiTimer.removeAllCallbacks()
+        mTimers.values.forEach { it.get()?.removeAllCallbacks() }
     }
 
     fun hasPendingCallbacks(): Boolean {
-        val mainThread = mThreads.mainThread
-        val currentThread = Thread.currentThread()
-        var hasPendingCallbacks = false
-        if (mainThread == currentThread) {
-            val upTime = maxCallbackUptimeMillisForAllThreads.get()
-            if (upTime > SystemClock.uptimeMillis()) {
-                hasPendingCallbacks = true
-            }
+        return if (mThreads.mainThread == Thread.currentThread()) {
+            mainTimer.hasPendingCallbacks() || mUiTimer.hasPendingCallbacks() ||
+                mTimers.values.any { it.get()?.hasPendingCallbacks() == true }
         } else {
-            val timer = timerForCurrentThread
-            if (timer != null) {
-                hasPendingCallbacks = timer.hasPendingCallbacks()
-            }
+            timerForCurrentThread?.hasPendingCallbacks() == true
         }
-        return hasPendingCallbacks
     }
 
     fun newTimer(scriptRuntime: ScriptRuntime): Timer {
         val id = mNextTimerId.getAndIncrement()
         return Timer(scriptRuntime, maxCallbackUptimeMillisForAllThreads, id).also {
+            it.onPendingCallbacksChanged = mainTimer::wakeForIdleCheck
             mTimers[id] = WeakReference(it)
         }
     }

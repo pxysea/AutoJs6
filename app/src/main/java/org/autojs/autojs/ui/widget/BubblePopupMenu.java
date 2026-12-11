@@ -199,10 +199,8 @@ public class BubblePopupMenu extends PopupWindow {
             mRecyclerView.clearOnScrollListeners();
         }
 
-        setContentView(null);
-
-
         super.dismiss();
+        setContentView(null);
     }
 
 }

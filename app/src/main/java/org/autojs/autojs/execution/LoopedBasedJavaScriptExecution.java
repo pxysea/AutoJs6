@@ -1,13 +1,14 @@
 package org.autojs.autojs.execution;
 
-import org.autojs.autojs.AbstractAutoJs;
 import org.autojs.autojs.core.looper.Loopers;
 import org.autojs.autojs.engine.LoopBasedJavaScriptEngine;
+import org.autojs.autojs.engine.LoopBasedJavaScriptEngine.ExecuteCallback;
 import org.autojs.autojs.engine.ScriptEngine;
 import org.autojs.autojs.engine.ScriptEngineManager;
-import org.autojs.autojs.inrt.autojs.LoopBasedJavaScriptEngineWithDecryption;
 import org.autojs.autojs.script.JavaScriptSource;
 import org.autojs.autojs.script.ScriptSource;
+
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Created by Stardust on Oct 27, 2017.
@@ -19,15 +20,34 @@ public class LoopedBasedJavaScriptExecution extends RunnableScriptExecution {
     }
 
     protected Object doExecution(ScriptEngine<? extends ScriptSource> engine) {
-        engine.setTag(ScriptEngine.TAG_SOURCE, getSource());
+        if (!(engine instanceof LoopBasedJavaScriptEngine javaScriptEngine)) {
+            return super.doExecution(engine);
+        }
+        JavaScriptSource source = (JavaScriptSource) getExecutionSource();
+        engine.setTag(ScriptEngine.TAG_SOURCE, source);
         getListener().onStart(this);
         long delay = getConfig().getDelay();
         sleep(delay);
         long interval = getConfig().getInterval();
+        AtomicReference<Object> lastResult = new AtomicReference<>();
+        ExecuteCallback callback = new ExecuteCallback() {
+            @Override
+            public void onResult(Object result) {
+                lastResult.set(result);
+            }
 
-        var javaScriptEngine = AbstractAutoJs.isInrt()
-                ? (LoopBasedJavaScriptEngineWithDecryption) engine
-                : (LoopBasedJavaScriptEngine) engine;
+            @Override
+            public void onException(Throwable error) {
+                if (error instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                if (error instanceof Error fatalError) {
+                    throw fatalError;
+                }
+                throw new RuntimeException(error);
+            }
+        };
+
         javaScriptEngine.getRuntime().loopers.setMainLooperQuitHandler(new Loopers.LooperQuitHandler() {
             long times = getConfig().getLoopTimes() == 0 ? Integer.MAX_VALUE : getConfig().getLoopTimes();
 
@@ -36,16 +56,16 @@ public class LoopedBasedJavaScriptExecution extends RunnableScriptExecution {
                 times--;
                 if (times > 0) {
                     sleep(interval);
-                    javaScriptEngine.execute(getSource());
+                    javaScriptEngine.execute(source, callback);
                     return false;
                 }
                 javaScriptEngine.getRuntime().loopers.setMainLooperQuitHandler(null);
                 return true;
             }
         });
-        javaScriptEngine.execute(getSource());
+        javaScriptEngine.execute(source, callback);
 
-        return null;
+        return lastResult.get();
     }
 
     @Override

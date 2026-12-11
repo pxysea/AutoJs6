@@ -2,25 +2,30 @@ package org.autojs.autojs.core.image.capture;
 
 import android.app.Activity;
 import android.app.Application;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
-import android.content.ServiceConnection;
 import android.media.projection.MediaProjectionManager;
+import android.media.projection.MediaProjectionConfig;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import org.autojs.autojs.AutoJs;
 import org.autojs.autojs.app.OnActivityResultDelegate;
 import org.autojs.autojs.app.SimpleActivityLifecycleCallbacks;
 import org.autojs.autojs.core.activity.StartForResultActivity;
+import org.autojs.autojs.core.pref.keys.RunningKeys;
+import org.autojs.autojs.service.ForegroundServiceManifest;
+import org.autojs.autojs.service.ForegroundServicePermissionGuard;
 import org.autojs.autojs.util.ForegroundServiceUtils;
 
 import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -31,6 +36,8 @@ import java.util.concurrent.TimeoutException;
 public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks implements StartForResultActivity.Callback, OnActivityResultDelegate {
 
     private static final long ACTIVITY_CREATE_TIMEOUT = 5000L;
+    private static final long FOREGROUND_SERVICE_START_TIMEOUT = 5000L;
+    private static final long FOREGROUND_SERVICE_CHECK_INTERVAL = 50L;
     private static final int REQUEST_CODE_MEDIA_PROJECTION = 17777;
 
     private final Handler mHandler;
@@ -39,7 +46,13 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
     private WeakReference<Activity> mActivityRef = new WeakReference<>(null);
     private Callback mCallback;
     private Mediator mMediator;
-    private ServiceConnection mServiceConnection;
+    private boolean mWaitingForForegroundService;
+    private static final Object SERVICE_USERS_LOCK = new Object();
+    private static final String FOREGROUND_SERVICE_SUBJECT = "Screen capture foreground service";
+    private static final List<String> MEDIA_PROJECTION_TYPE_PERMISSIONS =
+            Collections.singletonList(ForegroundServicePermissionGuard.FOREGROUND_SERVICE_MEDIA_PROJECTION);
+    private static int sServiceUsers;
+    private boolean mServiceUser;
 
     public ScreenCaptureRequester() {
         super();
@@ -56,15 +69,11 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
 
     @Override
     public void onActivityCreate(StartForResultActivity startForResultActivity) {
-        /* Empty body. */
-    }
-
-    @Override
-    public void onActivityCreated(Activity activity, Bundle bundle) {
-        super.onActivityCreated(activity, bundle);
-        if (activity instanceof StartForResultActivity && mActivityRef.get() == null) {
+        // This callback belongs to our proxy. An application-wide lifecycle callback can
+        // otherwise attach a concurrent request to a different StartForResultActivity.
+        if (startForResultActivity != null && mCallback != null) {
             mHandler.removeCallbacksAndMessages(null);
-            request(activity);
+            request(startForResultActivity);
         }
     }
 
@@ -85,8 +94,8 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
         //  ! 5. 通过 MediaProjection#createVirtualDisplay 调用启动媒体投影的屏幕捕获会话
         //  ! 总结就是, 要保证: 先授权, 再启动服务, 再录屏的顺序.
         //  !
-        //  ! 原代码在 ScreenCaptureRequesterImpl#requst 中 startService 会有时序问题, 此时用户还没授权完成时, Android 14 启动前台服务实测会崩溃.
-        //  ! 改成 bindService 并等待 onServiceConnected 回调.
+        //  ! ScreenCaptureRequesterImpl#request 中 startService 的原始代码可能存在时序问题, 如果用户尚未完成授权, 在 Android 14 上启动前台服务将会崩溃.
+        //  ! 应在获得同意后启动, 并等待服务实际进入前台状态.
         //  !
         //  ! en-US (translated by JetBrains AI Assistant on Jul 28, 2024):
         //  !
@@ -101,7 +110,7 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
         //  !
         //  ! The original code in ScreenCaptureRequesterImpl#request's startService may have timing issues,
         //  ! if the user has not yet completed authorization, starting the foreground service on Android 14 will crash.
-        //  ! Change it to bindService and wait for the onServiceConnected callback.
+        //  ! Start it after consent, and wait until the service actually enters foreground state.
 
         if (requestCode != REQUEST_CODE_MEDIA_PROJECTION) {
             return;
@@ -111,30 +120,36 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
             return;
         }
         var clazz = ScreenCapturerForegroundService.class;
+        synchronized (SERVICE_USERS_LOCK) {
+            if (!mServiceUser) {
+                mServiceUser = true;
+                ++sServiceUsers;
+            }
+        }
         Context applicationContext = getApplication().getApplicationContext();
-        applicationContext.startService(new Intent(applicationContext, clazz));
-        if (ForegroundServiceUtils.isRunning(applicationContext, clazz)) {
-            onRequest(resultCode, data);
+        Intent serviceIntent = new Intent(applicationContext, clazz);
+        ScreenCapturerForegroundService.clearForegroundStartFailure();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                applicationContext.startForegroundService(serviceIntent);
+            } else {
+                applicationContext.startService(serviceIntent);
+            }
+        } catch (RuntimeException e) {
+            onRequestError(e);
             return;
         }
-        mServiceConnection = new ServiceConnection() {
-            @Override
-            public void onServiceConnected(ComponentName name, IBinder service) {
-                onRequest(resultCode, data);
-            }
-
-            @Override
-            public void onServiceDisconnected(ComponentName name) {
-                /* Empty body. */
-            }
-        };
-        applicationContext.bindService(new Intent(applicationContext, clazz), mServiceConnection, Context.BIND_AUTO_CREATE);
+        mWaitingForForegroundService = true;
+        waitForForegroundService(applicationContext, clazz, resultCode, data,
+                SystemClock.uptimeMillis() + FOREGROUND_SERVICE_START_TIMEOUT);
     }
 
     @Override
-    public void onActivityStopped(Activity activity) {
-        super.onActivityStopped(activity);
-        if (activity == mActivityRef.get() && activity instanceof StartForResultActivity) {
+    public void onActivityDestroyed(Activity activity) {
+        super.onActivityDestroyed(activity);
+        // A full-screen Android consent UI stops its caller while awaiting a decision.
+        // Only destruction, an actual result, or explicit cancellation ends the request.
+        if (activity == mActivityRef.get() && activity instanceof StartForResultActivity && !mWaitingForForegroundService) {
             if (mCallback != null) {
                 mCallback.onRequestResult(0, null);
                 recycle();
@@ -144,6 +159,16 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
 
     public void request(Context context, Callback callback) {
         if (mCallback == null) {
+            // Checked before the consent dialog: the foreground service could not start after the user agrees,
+            // and a service that cannot call startForeground() makes the system kill the process (Q8).
+            // zh-CN: 在授权对话框之前检查: 用户同意后前台服务也无法启动,
+            // zh-CN: 而无法调用 startForeground() 的服务会让系统结束进程 (Q8).
+            List<String> missing = ForegroundServiceManifest.missingPermissions(context, MEDIA_PROJECTION_TYPE_PERMISSIONS);
+            if (!missing.isEmpty()) {
+                callback.onRequestError(new SecurityException(
+                        ForegroundServicePermissionGuard.missingPermissionsMessage(FOREGROUND_SERVICE_SUBJECT, missing)));
+                return;
+            }
             mCallback = callback;
             getApplication().registerActivityLifecycleCallbacks(this);
             Activity activity = getActivity(context);
@@ -171,12 +196,49 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
         mActivityRef = new WeakReference<>(activity);
         try {
             MediaProjectionManager manager = (MediaProjectionManager) activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            activity.startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CODE_MEDIA_PROJECTION);
+            // Default to the entire display; opt in to the system's single-app/full-screen chooser in settings.
+            // Single-app frames may not map to screen coordinates and may stop updating while the app is hidden.
+            // zh-CN: 默认申请整个屏幕; 可在设置中启用系统的单个应用/整个屏幕选择器.
+            // 单个应用的画面可能与屏幕坐标不对应, 且该应用不可见时可能停止更新.
+            Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                    && !RunningKeys.isScreenCaptureUserChoiceEnabled()
+                    ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    : manager.createScreenCaptureIntent();
+            activity.startActivityForResult(intent, REQUEST_CODE_MEDIA_PROJECTION);
         } catch (Exception e) {
             if (mCallback != null) {
                 mCallback.onRequestError(e);
                 recycle();
             }
+        }
+    }
+
+    private void waitForForegroundService(Context context, Class<?> clazz, int resultCode, @Nullable Intent data, long deadlineUptimeMillis) {
+        if (mCallback == null) {
+            return;
+        }
+        RuntimeException foregroundStartFailure = ScreenCapturerForegroundService.getForegroundStartFailure();
+        if (foregroundStartFailure != null) {
+            onRequestError(foregroundStartFailure);
+            return;
+        }
+        if (ScreenCapturerForegroundService.isForegroundStarted() || ForegroundServiceUtils.isRunning(context, clazz)) {
+            onRequest(resultCode, data);
+            return;
+        }
+        if (SystemClock.uptimeMillis() >= deadlineUptimeMillis) {
+            onRequestError(new TimeoutException("Start screen capture foreground service timeout (" + FOREGROUND_SERVICE_START_TIMEOUT + "ms)"));
+            return;
+        }
+        mHandler.postDelayed(() -> waitForForegroundService(context, clazz, resultCode, data, deadlineUptimeMillis),
+                FOREGROUND_SERVICE_CHECK_INTERVAL);
+    }
+
+    private void onRequestError(@NonNull Throwable t) {
+        unbindService();
+        if (mCallback != null) {
+            mCallback.onRequestError(t);
+            recycle();
         }
     }
 
@@ -231,15 +293,39 @@ public class ScreenCaptureRequester extends SimpleActivityLifecycleCallbacks imp
             }
             mActivityRef = new WeakReference<>(null);
         }
+        mWaitingForForegroundService = false;
         mCallback = null;
         getApplication().unregisterActivityLifecycleCallbacks(this);
         mHandler.removeCallbacksAndMessages(null);
     }
 
     public void unbindService() {
-        if (mServiceConnection != null) {
-            getApplication().getApplicationContext().unbindService(mServiceConnection);
-            mServiceConnection = null;
+        synchronized (SERVICE_USERS_LOCK) {
+            if (!mServiceUser) return;
+            mServiceUser = false;
+            --sServiceUsers;
+            stopForegroundServiceIfUnused(getApplication().getApplicationContext());
+        }
+    }
+
+    /** Cancels this request's activity and callbacks, without cancelling other capturers. */
+    public void cancel() {
+        mHandler.post(() -> {
+            Activity activity = mActivityRef.get();
+            if (activity instanceof StartForResultActivity) {
+                // Finishing only the proxy leaves its system consent activity on screen.
+                activity.finishActivity(REQUEST_CODE_MEDIA_PROJECTION);
+            }
+            recycle();
+            unbindService();
+        });
+    }
+
+    public static void stopForegroundServiceIfUnused(Context context) {
+        synchronized (SERVICE_USERS_LOCK) {
+            if (sServiceUsers == 0) {
+                context.stopService(new Intent(context, ScreenCapturerForegroundService.class));
+            }
         }
     }
 

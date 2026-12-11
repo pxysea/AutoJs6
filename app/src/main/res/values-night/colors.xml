@@ -26,7 +26,7 @@
     <color name="console_view_debug">#DFE0E0E0</color>
     <color name="console_view_verbose">#7F7F80</color>
 
-    <color name="layout_hierarchy_view_level_beam_5">@color/md_lime_500</color>
+    <color name="layout_hierarchy_view_row_icon">#CCBFBFBF</color>
 
     <color name="dialog_button_advanced_settings">@color/md_blue_gray_200</color>
     <color name="dialog_button_default">#03A9F4</color>
@@ -46,6 +46,9 @@
     <color name="dialog_progress_gray_background_tint">@color/md_gray_700</color>
 
     <color name="dialog_options_button_tint">#DEA9A9A9</color>
+
+    <color name="editor_encoding_risk_error">@color/md_red_400</color>
+    <color name="editor_encoding_risk_warning">@color/md_amber_400</color>
 
     <color name="item_background">#333333</color>
     <color name="item_background_dark">@color/dawn_full</color>
@@ -87,6 +90,8 @@
     <color name="layout_node_info_view_decoration_line">#1BF5F5F5</color>
     <color name="layout_hierarchy_window_background">#CC102027</color>
     <color name="layout_hierarchy_window_clicked_background">#BF546E7A</color>
+    <color name="layout_inspector_search_surface">#F2263238</color>
+    <color name="layout_inspector_search_hint">#8AF5F5F5</color>
 
     <color name="color_selector_item_text">#DEFEFEFE</color>
     <color name="drawer_item_subtitle_color">@color/md_gray_600</color>
@@ -94,5 +99,10 @@
     <color name="navigation_bar_background">@color/window_background</color>
     <color name="navigation_bar_background_before_android_o">@color/window_background</color>
     <color name="swipe_refresh_background">#292929</color>
+    <color name="floating_controller_background">#E6212121</color>
+    <color name="floating_controller_stroke">#1FFFFFFF</color>
+    <color name="diff_line_inserted_bg">#1D3A24</color>
+    <color name="diff_line_deleted_bg">#4A2222</color>
+    <color name="trash_expiring_soon">#FF8A65</color>
 
 </resources>

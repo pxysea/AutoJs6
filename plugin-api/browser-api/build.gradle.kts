@@ -12,7 +12,6 @@ android {
 
     defaultConfig {
         minSdk = versions.sdkVersionMin
-        consumerProguardFiles("consumer-rules.pro")
     }
 
     lint {

@@ -2,10 +2,10 @@ package org.autojs.autojs.storage.history
 
 import android.content.Context
 import androidx.room.Database
-import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import org.autojs.autojs.storage.database.RoomDowngrade
 
 /**
  * Created by JetBrains AI Assistant (GPT-5.2) on Feb 3, 2026.
@@ -16,8 +16,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoryEntities.Revision::class,
         TrashEntities.TrashItem::class,
     ],
-    version = 2,
-    exportSchema = false,
+    version = 3,
+    exportSchema = true,
 )
 abstract class HistoryDatabase : RoomDatabase() {
 
@@ -51,14 +51,30 @@ abstract class HistoryDatabase : RoomDatabase() {
             }
         }
 
+        // Migration from v2 to v3 (revision.label, revision.pinned).
+        // zh-CN: 从 v2 到 v3 的迁移 (revision 表新增 label 与 pinned 列).
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE revision ADD COLUMN label TEXT")
+                db.execSQL("ALTER TABLE revision ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        const val DATABASE_NAME = "history-database.db"
+
         fun getInstance(applicationContext: Context): HistoryDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
-                applicationContext,
-                HistoryDatabase::class.java,
-                "history-database.db",
-            ).apply {
-                addMigrations(MIGRATION_1_2)
-            }.build().also { instance = it }
+            instance ?: createBuilder(applicationContext, DATABASE_NAME).build().also { instance = it }
+        }
+
+        /**
+         * Builder with every migration registered. Shared by [getInstance] and the migration test,
+         * which opens a throwaway database file under a different name.
+         * zh-CN: 注册了全部迁移的 builder. 供 [getInstance] 与迁移测试 (使用不同名称的临时数据库文件) 共用.
+         */
+        internal fun createBuilder(applicationContext: Context, name: String): RoomDatabase.Builder<HistoryDatabase> {
+            return RoomDowngrade.databaseBuilder(applicationContext, HistoryDatabase::class.java, name).apply {
+                addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            }
         }
     }
 }

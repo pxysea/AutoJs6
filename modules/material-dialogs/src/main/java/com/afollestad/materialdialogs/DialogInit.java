@@ -1,27 +1,37 @@
 package com.afollestad.materialdialogs;
 
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Point;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.text.InputType;
 import android.text.method.LinkMovementMethod;
 import android.text.method.PasswordTransformationMethod;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.Menu;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import androidx.annotation.ColorInt;
 import androidx.annotation.LayoutRes;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.StyleRes;
 import androidx.annotation.UiThread;
+import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.appcompat.view.menu.MenuPopupHelper;
+import androidx.appcompat.view.menu.ShowableListMenu;
 import androidx.appcompat.widget.PopupMenu;
 import com.afollestad.materialdialogs.internal.MDAdapter;
 import com.afollestad.materialdialogs.internal.MDButton;
@@ -32,6 +42,7 @@ import me.zhanghai.android.materialprogressbar.HorizontalProgressDrawable;
 import me.zhanghai.android.materialprogressbar.IndeterminateCircularProgressDrawable;
 import me.zhanghai.android.materialprogressbar.IndeterminateHorizontalProgressDrawable;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -44,10 +55,100 @@ import java.util.List;
  */
 class DialogInit {
 
+    static void updateActionButtonContrast(MaterialDialog dialog) {
+        MaterialDialog.Builder builder = dialog.builder;
+        dialog.positiveButton.setContrastBackground(builder.positiveColorAutoContrast ? builder.backgroundColor : 0);
+        dialog.negativeButton.setContrastBackground(builder.negativeColorAutoContrast ? builder.backgroundColor : 0);
+        dialog.neutralButton.setContrastBackground(builder.neutralColorAutoContrast ? builder.backgroundColor : 0);
+    }
+
+    /** Colors the action buttons which were given no color of their own. */
+    static void updateDefaultActionColors(MaterialDialog dialog) {
+        MaterialDialog.Builder builder = dialog.builder;
+        int count = 0;
+        for (DialogAction action : DialogAction.values()) {
+            MDButton button = dialog.getActionButton(action);
+            if (button.getVisibility() == View.VISIBLE && button.length() > 0) {
+                count++;
+            }
+        }
+        for (DialogAction action : DialogAction.values()) {
+            if (takesDefaultColor(action, builder.positiveColorSet, builder.neutralColorSet, builder.negativeColorSet)) {
+                updateDefaultActionColor(dialog, action, count);
+            }
+        }
+    }
+
+    /** Whether an action button was given no color of its own, so that it takes the default one. */
+    static boolean takesDefaultColor(
+            DialogAction which, boolean positiveColorSet, boolean neutralColorSet, boolean negativeColorSet) {
+        switch (which) {
+            case POSITIVE:
+                return !positiveColorSet;
+            case NEUTRAL:
+                return !neutralColorSet;
+            default:
+                return !negativeColorSet;
+        }
+    }
+
+    private static void updateDefaultActionColor(MaterialDialog dialog, DialogAction which, int count) {
+        MaterialDialog.Builder builder = dialog.builder;
+        MDButton button = dialog.getActionButton(which);
+        DefaultActionColorProvider provider = MaterialDialog.defaultActionColorProvider;
+        ColorStateList color = provider == null
+                ? null : provider.getDefaultActionColor(builder, which, button.getText(), count);
+        if (color == null) {
+            color = which == DialogAction.POSITIVE ? builder.positiveColor
+                    : which == DialogAction.NEUTRAL ? builder.neutralColor : builder.negativeColor;
+        }
+        button.setDefaultTextColor(color);
+    }
+
+    /** The background of a dialog whose builder is given none, as {@link #init} resolves it. */
+    @ColorInt
+    static int getDefaultBackgroundColor(@NonNull Context context) {
+        boolean darkTheme = DialogUtils.resolveBoolean(
+                context, R.attr.md_dark_theme, !DialogUtils.isColorDark(DialogUtils.resolveColor(context, android.R.attr.textColorPrimary)));
+        Context themed = new ContextThemeWrapper(context, darkTheme ? R.style.MD_Dark : R.style.MD_Light);
+        return DialogUtils.resolveColor(
+                context, R.attr.md_background_color, DialogUtils.resolveColor(themed, android.R.attr.colorBackgroundFloating));
+    }
+
+    /** Resolves the colors that depend on the background of the dialog: those of the code, then the default ones. */
+    private static void resolveWidgetColors(MaterialDialog dialog) {
+        MaterialDialog.Builder builder = dialog.builder;
+        int background = builder.backgroundColor;
+        if (builder.widgetColorFactory != null) {
+            builder.widgetColorStateList = builder.widgetColorFactory.create(background);
+            builder.widgetColor = builder.widgetColorStateList.getDefaultColor();
+        }
+        if (builder.choiceWidgetColorFactory != null) {
+            builder.choiceWidgetColor = builder.choiceWidgetColorFactory.create(background);
+        }
+        DefaultWidgetColorProvider provider = MaterialDialog.defaultWidgetColorProvider;
+        if (provider == null) {
+            return;
+        }
+        Integer widgetColor = builder.widgetColorSet ? null : provider.getDefaultWidgetColor(builder, background);
+        if (widgetColor != null) {
+            builder.widgetColor = widgetColor;
+            dialog.takesDefaultWidgetColor = true;
+        }
+        Integer linkColor = builder.linkColorSet ? null : provider.getDefaultLinkColor(builder, background);
+        if (linkColor != null) {
+            builder.linkColor = DialogUtils.getActionTextStateList(builder.context, linkColor);
+        }
+        if (dialog.themeDelegate == null) {
+            provider.onDialogBackground(builder, dialog.view, background);
+        }
+    }
+
     @StyleRes
     static int getTheme(@NonNull MaterialDialog.Builder builder) {
-        boolean darkTheme =
-                DialogUtils.resolveBoolean(
+        boolean darkTheme = builder.themeSet
+                ? builder.theme == Theme.DARK
+                : DialogUtils.resolveBoolean(
                         builder.context, R.attr.md_dark_theme, builder.theme == Theme.DARK);
         builder.theme = darkTheme ? Theme.DARK : Theme.LIGHT;
         return darkTheme ? R.style.MD_Dark : R.style.MD_Light;
@@ -124,6 +225,7 @@ class DialogInit {
             builder.widgetColor =
                     DialogUtils.resolveColor(builder.context, R.attr.md_widget_color, builder.widgetColor);
         }
+        resolveWidgetColors(dialog);
 
         // Retrieve default title/content colors
         if (!builder.titleColorSet) {
@@ -156,6 +258,7 @@ class DialogInit {
         dialog.positiveButton = dialog.view.findViewById(R.id.md_buttonDefaultPositive);
         dialog.neutralButton = dialog.view.findViewById(R.id.md_buttonDefaultNeutral);
         dialog.negativeButton = dialog.view.findViewById(R.id.md_buttonDefaultNegative);
+        updateActionButtonContrast(dialog);
 
         // Don't allow the submit button to not be shown for input dialogs
         if (builder.inputCallback != null && builder.positiveText == null) {
@@ -233,15 +336,26 @@ class DialogInit {
             if (builder.options != null) {
                 dialog.optionsView.setVisibility(View.VISIBLE);
                 dialog.optionsView.setOnClickListener(v -> {
-                    var popupMenu = new PopupMenu(builder.context, v, Gravity.END);
+                    var popupMenu = dialog.themeDelegate == null
+                            ? new PopupMenu(builder.context, v, Gravity.END)
+                            : dialog.themeDelegate.createOptionsPopupMenu(
+                                    builder.context, v, Gravity.END);
                     popupMenu.getMenuInflater().inflate(R.menu.md_more_options, popupMenu.getMenu());
-                    List<MaterialDialog.OptionMenuItemSpec> options = builder.options;
+                    // Async information can add options while this popup is open. Its actions
+                    // must keep the same indexes as the visible items until the popup closes.
+                    List<MaterialDialog.OptionMenuItemSpec> options = new ArrayList<>(builder.options);
+                    boolean hasCheckable = false;
                     for (int i = 0; i < options.size(); i++) {
                         MaterialDialog.OptionMenuItemSpec option = options.get(i);
-                        popupMenu.getMenu().add(Menu.NONE, getDialogMenuOptionsItemActionIdByIndex(i), i, option.title());
+                        MenuItem menuItem = popupMenu.getMenu().add(Menu.NONE, getDialogMenuOptionsItemActionIdByIndex(i), i, option.title());
+                        Boolean checked = option.checked();
+                        if (checked != null) {
+                            menuItem.setCheckable(true).setChecked(checked);
+                            hasCheckable = true;
+                        }
                     }
                     popupMenu.setOnMenuItemClickListener(menuItem -> {
-                        List<MaterialDialog.OptionMenuItemSpec> optionMenuItemSpecs = builder.options;
+                        List<MaterialDialog.OptionMenuItemSpec> optionMenuItemSpecs = options;
                         for (int i = 0; i < optionMenuItemSpecs.size(); i++) {
                             MaterialDialog.OptionMenuItemSpec option = optionMenuItemSpecs.get(i);
                             int menuActionId = getDialogMenuOptionsItemActionIdByIndex(i);
@@ -252,7 +366,13 @@ class DialogInit {
                         }
                         return false;
                     });
+                    if (dialog.themeDelegate != null) {
+                        dialog.themeDelegate.onPrepareOptionsPopupMenu(popupMenu);
+                    }
                     popupMenu.show();
+                    if (hasCheckable && (builder.widgetColorSet || dialog.takesDefaultWidgetColor)) {
+                        tintOptionsCheckBoxes(popupMenu, builder.widgetColor);
+                    }
                 });
             }
             if (builder.title == null && builder.options == null) {
@@ -272,6 +392,9 @@ class DialogInit {
                         DialogUtils.resolveColor(dialog.getContext(), android.R.attr.textColorPrimary));
             } else {
                 dialog.content.setLinkTextColor(builder.linkColor);
+            }
+            if (dialog.takesDefaultWidgetColor) {
+                MDTintHelper.setSelectionTint(dialog.content, builder.widgetColor);
             }
             dialog.content.setTextColor(builder.contentColor);
             dialog.content.setGravity(builder.contentGravity.getGravityInt());
@@ -357,6 +480,12 @@ class DialogInit {
         dialog.neutralButton.setDefaultSelector(dialog.getButtonSelector(DialogAction.NEUTRAL, false));
         dialog.neutralButton.setTag(DialogAction.NEUTRAL);
         dialog.neutralButton.setOnClickListener(dialog);
+
+        // The default colors depend on what the buttons show, which may change while the dialog is open.
+        updateDefaultActionColors(dialog);
+        for (DialogAction action : DialogAction.values()) {
+            dialog.getActionButton(action).setContentListener(() -> updateDefaultActionColors(dialog));
+        }
 
         // Setup list dialog stuff
         if (builder.listCallbackMultiChoice != null) {
@@ -488,6 +617,53 @@ class DialogInit {
         throw new IllegalArgumentException("Dialog menu cannot have more than 10 options");
     }
 
+    /**
+     * Tints the check boxes of checkable option items with the dialog widget color. The popup
+     * builds its rows lazily, so rows added after the first layout are tinted as they attach.
+     * <p>
+     * zh-CN: 使用对话框 widget 颜色为可勾选选项的复选框着色. 弹出菜单延迟创建行视图, 因此后续加入的行在添加时着色.
+     */
+    @SuppressLint({"RestrictedApi", "DiscouragedPrivateApi"})
+    private static void tintOptionsCheckBoxes(@NonNull PopupMenu popupMenu, @ColorInt int color) {
+        ListView listView;
+        try {
+            Field field = PopupMenu.class.getDeclaredField("mPopup");
+            field.setAccessible(true);
+            Object helper = field.get(popupMenu);
+            if (!(helper instanceof MenuPopupHelper)) return;
+            Object popup = MenuPopupHelper.class.getMethod("getPopup").invoke(helper);
+            if (!(popup instanceof ShowableListMenu)) return;
+            listView = ((ShowableListMenu) popup).getListView();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (listView == null) return;
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            tintCheckBoxes(listView.getChildAt(i), color);
+        }
+        listView.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override
+            public void onChildViewAdded(View parent, View child) {
+                tintCheckBoxes(child, color);
+            }
+
+            @Override
+            public void onChildViewRemoved(View parent, View child) {
+                /* Nothing to do. */
+            }
+        });
+    }
+
+    private static void tintCheckBoxes(@Nullable View view, @ColorInt int color) {
+        if (view instanceof CheckBox) {
+            MDTintHelper.setTint((CheckBox) view, color);
+        } else if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                tintCheckBoxes(group.getChildAt(i), color);
+            }
+        }
+    }
+
     private static void fixCanvasScalingWhenHardwareAccelerated(ProgressBar pb) {
     }
 
@@ -576,24 +752,10 @@ class DialogInit {
 
         int widgetColor = dialog.builder.widgetColor;
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Drawable textCursorDrawable = dialog.input.getTextCursorDrawable();
-            textCursorDrawable.setTint(widgetColor);
-            dialog.input.setTextCursorDrawable(textCursorDrawable);
-
-            Drawable textSelectHandle = dialog.input.getTextSelectHandle();
-            textSelectHandle.setTint(widgetColor);
-            dialog.input.setTextSelectHandle(textSelectHandle);
-
-            Drawable textSelectHandleLeft = dialog.input.getTextSelectHandleLeft();
-            textSelectHandleLeft.setTint(widgetColor);
-            dialog.input.setTextSelectHandleLeft(textSelectHandleLeft);
-
-            Drawable textSelectHandleRight = dialog.input.getTextSelectHandleRight();
-            textSelectHandleRight.setTint(widgetColor);
-            dialog.input.setTextSelectHandleRight(textSelectHandleRight);
+        MDTintHelper.setCursorAndHandleTint(dialog.input, widgetColor);
+        if (dialog.takesDefaultWidgetColor) {
+            MDTintHelper.setSelectionTint(dialog.input, widgetColor);
         }
-
         MDTintHelper.setTint(dialog.input, widgetColor);
 
         if (builder.inputType != -1) {

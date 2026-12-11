@@ -1,9 +1,11 @@
 package org.autojs.autojs.engine
 
 import android.content.Context
+import android.os.Looper
 import android.util.Log
-import androidx.preference.PreferenceManager
+import androidx.annotation.VisibleForTesting
 import org.autojs.autojs.core.inputevent.InputDevices
+import org.autojs.autojs.core.pref.keys.MiscStateKeys
 import org.autojs.autojs.pio.PFiles
 import org.autojs.autojs.runtime.api.AbstractShell
 import org.autojs.autojs.runtime.api.ProcessShell
@@ -17,6 +19,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
 import java.util.regex.Pattern
+import kotlin.concurrent.thread
 
 /**
  * Created by Stardust on Aug 1, 2017.
@@ -117,7 +120,6 @@ class RootAutomatorEngine @JvmOverloads constructor(private val mContext: Contex
 
         const val VERSION = 1
 
-        private val KEY_TOUCH_DEVICE = RootAutomatorEngine::class.java.name + ".touch_device"
         private val PID_PATTERN = Pattern.compile("\\d{2,}")
         private var sTouchDeviceId = -1
 
@@ -126,14 +128,13 @@ class RootAutomatorEngine @JvmOverloads constructor(private val mContext: Contex
 
         @JvmStatic
         fun getDeviceNameOrPath(context: Context?, deviceNameOrPath: String?): String? {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context!!)
             if (sTouchDeviceId < 0) {
-                val prefTouchDevice = getDefaultTouchDevice(context).also { setTouchDevice(it) }
+                val prefTouchDevice = getDefaultTouchDevice(context!!).also { setTouchDevice(it) }
                 if (prefTouchDevice < 0) {
                     return deviceNameOrPath
                 }
             }
-            prefs.edit().putInt(KEY_TOUCH_DEVICE, sTouchDeviceId).apply()
+            MiscStateKeys.ROOT_AUTOMATOR_TOUCH_DEVICE.set(sTouchDeviceId)
             return "/dev/input/event$sTouchDeviceId"
         }
 
@@ -155,16 +156,62 @@ class RootAutomatorEngine @JvmOverloads constructor(private val mContext: Contex
             else -> getDefaultTouchDevice(context)
         }
 
-        private fun getDefaultTouchDevice(context: Context): Int {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            var touchDeviceId = prefs.getInt(KEY_TOUCH_DEVICE, -1)
-            if (touchDeviceId < 0) {
-                touchDeviceId = InputDevices.touchDeviceId.also {
-                    prefs.edit().putInt(KEY_TOUCH_DEVICE, it).apply()
+        /**
+         * The touch screen node for a recorder. On the main thread only a known node is returned, and an unknown one is
+         * looked up off the main thread for later recordings, as the lookup runs commands as root or through Shizuku
+         * (docs/shizuku-oom/ROADMAP.md D18). Recorders also take the node from the first touch event.
+         * zh-CN: 供录制器使用的触摸屏节点. 主线程上只返回已知的节点, 未知时在主线程之外解析供之后的录制使用, 因为解析要以 root
+         * 或经 Shizuku 执行命令 (docs/shizuku-oom/ROADMAP.md D18). 录制器也会从第一个触摸事件取得节点.
+         */
+        @JvmStatic
+        fun getTouchDeviceIdForRecorder(context: Context) = getTouchDeviceIdForRecorder(
+            onMainThread = Looper.myLooper() == Looper.getMainLooper(),
+            resolve = { getTouchDeviceId(context) },
+            runInBackground = { job -> thread(name = "TouchDeviceLookup", isDaemon = true) { job() } },
+        )
+
+        @Volatile
+        private var sLookingUpTouchDevice = false
+
+        @VisibleForTesting
+        internal fun getTouchDeviceIdForRecorder(onMainThread: Boolean, resolve: () -> Int, runInBackground: (() -> Unit) -> Unit): Int {
+            if (!onMainThread) {
+                return resolve()
+            }
+            val known = if (sTouchDeviceId >= 0) sTouchDeviceId else MiscStateKeys.ROOT_AUTOMATOR_TOUCH_DEVICE.get()
+            if (known >= 0) {
+                return known
+            }
+            if (!sLookingUpTouchDevice) {
+                sLookingUpTouchDevice = true
+                runInBackground {
+                    try {
+                        resolve()
+                    } finally {
+                        sLookingUpTouchDevice = false
+                    }
+                }
+            }
+            return -1
+        }
+
+        @Suppress("UNUSED_PARAMETER")
+        private fun getDefaultTouchDevice(context: Context) = getCachedOrResolvedTouchDevice { InputDevices.touchDeviceId }
+
+        // Only a resolved node is cached, so a failed lookup is tried again next time (docs/shizuku-oom/ROADMAP.md D17).
+        // zh-CN: 只缓存解析成功的节点, 解析失败时下次重试 (docs/shizuku-oom/ROADMAP.md D17).
+        @VisibleForTesting
+        internal fun getCachedOrResolvedTouchDevice(resolve: () -> Int): Int {
+            val cached = MiscStateKeys.ROOT_AUTOMATOR_TOUCH_DEVICE.get()
+            if (cached >= 0) {
+                return cached
+            }
+            return resolve().also {
+                if (it >= 0) {
+                    MiscStateKeys.ROOT_AUTOMATOR_TOUCH_DEVICE.set(it)
                     setTouchDevice(it)
                 }
             }
-            return touchDeviceId
         }
 
     }

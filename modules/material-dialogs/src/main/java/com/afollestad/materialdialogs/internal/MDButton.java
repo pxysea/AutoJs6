@@ -2,6 +2,8 @@ package com.afollestad.materialdialogs.internal;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.util.AttributeSet;
@@ -22,6 +24,11 @@ public class MDButton extends TextView {
     private Drawable stackedBackground;
     private Drawable defaultBackground;
 
+    private int contrastBackground;
+    private ColorStateList sourceTextColors;
+    private ColorStateList defaultTextColors;
+    private Runnable contentListener;
+
     public MDButton(Context context, AttributeSet attrs) {
         super(context, attrs);
         init(context);
@@ -36,6 +43,60 @@ public class MDButton extends TextView {
         stackedEndPadding =
                 context.getResources().getDimensionPixelSize(R.dimen.md_dialog_frame_margin);
         stackedGravity = GravityEnum.END;
+    }
+
+    /** Called only for default/resource action colors, after the dialog background is resolved. */
+    public void setContrastBackground(int background) {
+        contrastBackground = background;
+        setTextColor(sourceTextColors != null ? sourceTextColors : getTextColors());
+    }
+
+    @Override
+    public void setTextColor(int color) {
+        setTextColor(ColorStateList.valueOf(color));
+    }
+
+    @Override
+    public void setTextColor(ColorStateList colors) {
+        sourceTextColors = colors;
+        super.setTextColor(readableTextColors(colors, contrastBackground));
+    }
+
+    /** Sets the color of a button which was given none. A color set on the view itself afterwards stays. */
+    public void setDefaultTextColor(ColorStateList colors) {
+        if (defaultTextColors == null || sourceTextColors == defaultTextColors) {
+            defaultTextColors = colors;
+            setTextColor(colors);
+        }
+    }
+
+    /** The colors as a button of a dialog with the background shows them, for dialogs of other libraries. */
+    public static ColorStateList readableTextColors(ColorStateList colors, int background) {
+        // A translucent dialog has no single known backdrop against which to calculate contrast.
+        return Color.alpha(background) == 255 ? new ActionButtonColorStateList(colors, background) : colors;
+    }
+
+    /** Sets what is called when the text or the visibility of the button changes. */
+    public void setContentListener(Runnable listener) {
+        contentListener = listener;
+    }
+
+    @Override
+    public void setText(CharSequence text, BufferType type) {
+        super.setText(text, type);
+        notifyContentChanged();
+    }
+
+    @Override
+    public void setVisibility(int visibility) {
+        super.setVisibility(visibility);
+        notifyContentChanged();
+    }
+
+    private void notifyContentChanged() {
+        if (contentListener != null) {
+            contentListener.run();
+        }
     }
 
     /**

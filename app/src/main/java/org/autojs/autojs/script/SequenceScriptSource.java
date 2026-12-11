@@ -24,6 +24,16 @@ public class SequenceScriptSource extends JavaScriptSource {
     }
 
     @NonNull
+    public JavaScriptSource getFirstScriptSource() {
+        return mFirstScriptSource;
+    }
+
+    @NonNull
+    public JavaScriptSource getSecondScriptSource() {
+        return mSecondScriptSource;
+    }
+
+    @NonNull
     @Override
     public String getScript() {
         concatScriptsIfNeeded();
@@ -42,6 +52,35 @@ public class SequenceScriptSource extends JavaScriptSource {
         if (mScript != null)
             return new StringReader(mScript);
         return new ConcatReader(mFirstScriptSource.getNonNullScriptReader(), mSecondScriptSource.getNonNullScriptReader());
+    }
+
+    @NonNull
+    @Override
+    public String getEngineName() {
+        if (ENGINE_QUICKJS.equals(mFirstScriptSource.getEngineName()) ||
+                ENGINE_QUICKJS.equals(mSecondScriptSource.getEngineName())) {
+            throw new IllegalArgumentException(
+                    "QuickJS launch source does not support AutoJs6 preExecuteScript"
+            );
+        }
+        if (ENGINE_BUN.equals(mFirstScriptSource.getEngineName()) ||
+                ENGINE_BUN.equals(mSecondScriptSource.getEngineName())) {
+            throw new IllegalArgumentException(
+                    "Bun launch source does not support AutoJs6 preExecuteScript"
+            );
+        }
+        String resolved = super.getEngineName();
+        if (ENGINE_QUICKJS.equals(resolved)) {
+            throw new IllegalArgumentException(
+                    "QuickJS launch source does not support AutoJs6 preExecuteScript"
+            );
+        }
+        if (ENGINE_BUN.equals(resolved)) {
+            throw new IllegalArgumentException(
+                    "Bun launch source does not support AutoJs6 preExecuteScript"
+            );
+        }
+        return resolved;
     }
 
     @NonNull

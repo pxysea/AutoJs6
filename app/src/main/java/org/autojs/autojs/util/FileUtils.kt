@@ -2,12 +2,18 @@ package org.autojs.autojs.util
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import org.autojs.autojs.project.ProjectConfig
 import org.autojs.autojs.util.FileUtils.TYPE.Companion.TYPE_NAME_PREFIX_REGEX
 import java.io.File
+import java.io.IOException
+import java.util.UUID
 import java.util.function.Predicate
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -20,6 +26,17 @@ import kotlin.text.RegexOption.IGNORE_CASE
  */
 @Suppress("SpellCheckingInspection")
 object FileUtils {
+
+    private const val MAX_URI_CACHE_BYTES = 4L * 1024L * 1024L * 1024L
+    private const val MINIMUM_URI_CACHE_RESERVE_BYTES = 128L * 1024L * 1024L
+    private const val URI_CACHE_SPACE_RECHECK_BYTES = 8L * 1024L * 1024L
+    private const val URI_CACHE_SESSION_MAX_AGE_MILLIS = 24L * 60L * 60L * 1000L
+    private const val MPEG2_TS_PROBE_BYTES = 16 * 1024
+    private const val MPEG2_TS_MIN_PACKETS = 4
+    private const val MPEG2_TS_HEADER_BYTES = 4
+    private const val MPEG2_TS_MAX_LEADING_BYTES = 4 * 1024
+    private val MPEG2_TS_PACKET_SIZES = intArrayOf(188, 192, 204)
+    private val MPEG2_TS_SYNC_BYTE = 0x47.toByte()
 
     @JvmStatic
     fun getExtension(file: File): String = getExtension(file.name)
@@ -126,33 +143,147 @@ object FileUtils {
         preferName: String? = null,
     ): File = withContext(Dispatchers.IO) {
         val uri = this@toCacheFile
-        val dir = File(context.cacheDir, subDir).apply { if (!exists()) mkdirs() }
-
-        val finalName = preferName
-            ?: run getNameFromMeta@{
-                context.contentResolver.query(
-                    /* uri = */ uri,
-                    /* projection = */ arrayOf(OpenableColumns.DISPLAY_NAME),
-                    /* selection = */ null,
-                    /* selectionArgs = */ null,
-                    /* sortOrder = */ null,
-                )?.use { cursor ->
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+        val resolver = context.contentResolver
+        val cacheRoot = context.cacheDir.canonicalFile
+        val root = File(cacheRoot, subDir).canonicalFile
+        if (root != cacheRoot &&
+            !root.path.startsWith(cacheRoot.path + File.separator)
+        ) {
+            throw IOException("Unsafe URI cache directory")
+        }
+        root.apply {
+            if (!exists() && !mkdirs()) throw IOException("Unable to create the URI cache")
+        }
+        val staleCutoff = System.currentTimeMillis() - URI_CACHE_SESSION_MAX_AGE_MILLIS
+        root.listFiles()
+            ?.asSequence()
+            ?.filter(File::isDirectory)
+            ?.filter { it.name.startsWith("import-") && it.lastModified() in 1 until staleCutoff }
+            ?.forEach { directory ->
+                runCatching {
+                    val target = directory.canonicalFile
+                    if (target.parentFile == root) target.deleteRecursively()
                 }
             }
-            ?: uri.lastPathSegment?.substringAfterLast('/')
-            ?: "temp_${System.currentTimeMillis()}"
+        val sessionDirectory = File(root, "import-${UUID.randomUUID()}").apply {
+            if (!mkdirs()) throw IOException("Unable to create the URI cache session")
+        }.canonicalFile
+        if (sessionDirectory.parentFile != root) {
+            throw IOException("Unsafe URI cache session path")
+        }
 
-        val outFile = File(dir, finalName)
+        val cancellationSignal = CancellationSignal()
+        val cancellationHandle = currentCoroutineContext().job.invokeOnCompletion {
+            cancellationSignal.cancel()
+        }
+        try {
+            val metadata = runCatching {
+                resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                    cancellationSignal,
+                )?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    val name = nameIndex.takeIf { it >= 0 }?.let(cursor::getString)
+                    val size = sizeIndex
+                        .takeIf { it >= 0 && !cursor.isNull(it) }
+                        ?.let(cursor::getLong)
+                        ?.takeIf { it >= 0L }
+                    name to size
+                }
+            }.getOrNull()
+            currentCoroutineContext().ensureActive()
 
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            outFile.outputStream().use { output ->
-                input.copyTo(output)
+            val rawName = preferName
+                ?: metadata?.first
+                ?: uri.lastPathSegment
+                ?: "package.bin"
+            val safeName = sanitizeUriCacheFileName(rawName)
+            val outputFile = File(sessionDirectory, safeName).canonicalFile
+            if (outputFile.parentFile != sessionDirectory) {
+                throw IOException("Unsafe URI cache output path")
             }
-        } ?: error("Unable to open input stream for uri: $uri")
 
-        outFile
+            val declaredSize = metadata?.second
+            if (declaredSize != null && declaredSize > MAX_URI_CACHE_BYTES) {
+                throw IOException("URI content exceeds the cache size limit")
+            }
+            val available = (sessionDirectory.usableSpace - MINIMUM_URI_CACHE_RESERVE_BYTES)
+                .coerceAtLeast(0L)
+            val copyLimit = minOf(MAX_URI_CACHE_BYTES, available)
+            if (copyLimit <= 0L || declaredSize?.let { it > copyLimit } == true) {
+                throw IOException("Insufficient cache space for URI content")
+            }
+
+            val descriptor = resolver.openAssetFileDescriptor(uri, "r", cancellationSignal)
+                ?: throw IOException("Unable to open URI content")
+            descriptor.use {
+                val input = it.createInputStream().buffered()
+                val closeHandle = currentCoroutineContext().job.invokeOnCompletion {
+                    runCatching { input.close() }
+                }
+                try {
+                    input.use { source ->
+                        outputFile.outputStream().buffered().use { output ->
+                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            var total = 0L
+                            var nextSpaceCheck = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val read = source.read(buffer)
+                                currentCoroutineContext().ensureActive()
+                                if (read < 0) break
+                                if (read == 0) continue
+                                if (read.toLong() > copyLimit - total) {
+                                    throw IOException("URI content exceeds the cache size limit")
+                                }
+                                total += read
+                                if (total >= nextSpaceCheck) {
+                                    if (sessionDirectory.usableSpace <= MINIMUM_URI_CACHE_RESERVE_BYTES) {
+                                        throw IOException("Insufficient cache space for URI content")
+                                    }
+                                    nextSpaceCheck = total + URI_CACHE_SPACE_RECHECK_BYTES
+                                }
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                } finally {
+                    closeHandle.dispose()
+                }
+            }
+            outputFile
+        } catch (error: Throwable) {
+            if (sessionDirectory.parentFile == root) {
+                runCatching { sessionDirectory.deleteRecursively() }
+            }
+            throw error
+        } finally {
+            cancellationHandle.dispose()
+        }
+    }
+
+    internal fun sanitizeUriCacheFileName(rawName: String?): String {
+        val basename = rawName
+            .orEmpty()
+            .replace('\\', '/')
+            .substringAfterLast('/')
+            .trim()
+            .filter { character -> character >= ' ' && character != '\u007F' }
+            .takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: return "package.bin"
+        if (basename.length <= 180) return basename
+        val suffix = basename
+            .substringAfterLast('.', "")
+            .takeIf { it.length in 1..16 }
+            ?.let { extension -> ".$extension" }
+            .orEmpty()
+        return basename.take(180 - suffix.length) + suffix
     }
 
     private fun withRegexPrefix(regexGetter: () -> String) = TYPE_NAME_PREFIX_REGEX + regexGetter.invoke()
@@ -188,17 +319,40 @@ object FileUtils {
      */
     internal object TypeDataHolder {
         val JAVASCRIPT = TypeData(IconData("J"), TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE)
+        val NODE_JAVASCRIPT = TypeData(IconData("N"), TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE)
+        val LUA = TypeData(IconData("L"), TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE)
         val AUTO = TypeData(IconData("R", toTop = 1), TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE)
         val APK = TypeData(IconData("❖", size = 23, toTop = 1, toEnd = 0.5), TYPE.IDENTITY_INSTALLABLE)
-        val APK_EXT = TypeData(APK.iconData)
+        val APK_EXT = TypeData(APK.iconData, TYPE.IDENTITY_INSTALLABLE)
         val PROJECT = TypeData(IconData("✲", size = 22, toTop = 1.5), TYPE.IDENTITY_TEXT_EDITABLE)
         val TEXT = TypeData(IconData("✐", toTop = 1, toEnd = 0.5, degree = 121), TYPE.IDENTITY_TEXT_EDITABLE)
         val CREATION = TypeData(IconData("✎", toTop = 4, toEnd = 2, degree = 105), TYPE.IDENTITY_TEXT_EDITABLE)
+        val HTML_PREVIEWER = TypeData(CREATION.iconData, CREATION.identity or TYPE.IDENTITY_PREVIEWABLE, PreviewerType.HTML)
+        val MARKDOWN_PREVIEWER = TypeData(CREATION.iconData, CREATION.identity or TYPE.IDENTITY_PREVIEWABLE, PreviewerType.MARKDOWN)
+        val EPUB_READER = TypeData(IconData("\u25A4", size = 22, toTop = 1), TYPE.IDENTITY_PREVIEWABLE, PreviewerType.EPUB)
+        val SHEET_VIEWER = TypeData(IconData("\u25A6", size = 22, toTop = 1), TYPE.IDENTITY_PREVIEWABLE, PreviewerType.SHEET)
+        val PDF_VIEWER = TypeData(IconData("\u25A5", size = 22, toTop = 1), TYPE.IDENTITY_PREVIEWABLE, PreviewerType.PDF)
         val CONFIG = TypeData(IconData("⚙", toStart = 0.5, toTop = 1), TYPE.IDENTITY_TEXT_EDITABLE)
         val DOCUMENT = TypeData(IconData("⌸", size = 24, toTop = 0.5, toEnd = 0.5), TYPE.IDENTITY_EXTERNAL_EDITABLE)
         val DISK_IMAGE = TypeData(IconData("⊚", size = 25, toTop = 1))
         val DISK_IMAGE_CUE_SHEET = TypeData(DISK_IMAGE.iconData, TYPE.IDENTITY_TEXT_EDITABLE)
         val CODE = TypeData(IconData("⌗", toTop = 1), TYPE.IDENTITY_TEXT_EDITABLE)
+        val JAVA_SOURCE = TypeData(
+            IconData("J"),
+            TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE,
+        )
+        val KOTLIN_SOURCE = TypeData(
+            IconData("K"),
+            TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE,
+        )
+        val TYPESCRIPT_SOURCE = TypeData(
+            IconData("T"),
+            TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE,
+        )
+        val PYTHON_SOURCE = TypeData(
+            IconData("P"),
+            TYPE.IDENTITY_EXECUTABLE or TYPE.IDENTITY_TEXT_EDITABLE,
+        )
         val COMPILE = TypeData(IconData("☍"))
         val ARCHIVE = TypeData(IconData("❒", toTop = 3, toEnd = 0.5))
         val FIRMWARE = TypeData(IconData("⩩", size = 22, toStart = 0.5, toTop = 1))
@@ -267,33 +421,38 @@ object FileUtils {
         // 可执行脚本 (Executable script)
 
         JAVASCRIPT("js", TypeDataHolder.JAVASCRIPT),
+        NODE_JAVASCRIPT("node.js", TypeDataHolder.NODE_JAVASCRIPT),
+        MODULE_JAVASCRIPT("mjs", TypeDataHolder.NODE_JAVASCRIPT),
+        COMMONJS_JAVASCRIPT("cjs", TypeDataHolder.NODE_JAVASCRIPT),
+        MODULE_TYPESCRIPT("mts", TypeDataHolder.TYPESCRIPT_SOURCE, priority = 1),
+        COMMONJS_TYPESCRIPT("cts", TypeDataHolder.TYPESCRIPT_SOURCE),
         AUTO("auto", TypeDataHolder.AUTO),
 
         // 编程语言 (Programming language)
 
-        /** Java source file, used in Java applications. */
-        JAVA("java", TypeDataHolder.CODE),
+        /** Java source file, runnable through the independently installed JVM source provider. */
+        JAVA("java", TypeDataHolder.JAVA_SOURCE),
 
         /** TypeScript source file, a typed superset of JavaScript. */
         TYPESCRIPT(
-            "ts", TypeDataHolder.CODE,
-            CandidateCriterion({ it.isTypeScriptLike() }, 10),
-            CandidateCriterion({ it.isSizeLessThan(100, SizeUnit.KB) }, 5),
-            CandidateCriterion({ it.isSizeLessThan(1, SizeUnit.MB) }, 1),
+            "ts", TypeDataHolder.TYPESCRIPT_SOURCE,
             priority = 1,
         ),
 
         /** TypeScript declaration file, describes the types of a module. */
         TYPESCRIPT_DECLARATION("d.ts", TypeDataHolder.CREATION),
 
+        /** TypeScript declaration file for an ECMAScript module. */
+        TYPESCRIPT_MODULE_DECLARATION("d.mts", TypeDataHolder.CREATION),
+
+        /** TypeScript declaration file for a CommonJS module. */
+        TYPESCRIPT_COMMONJS_DECLARATION("d.cts", TypeDataHolder.CREATION),
+
         /** React TypeScript file, used for React components with TypeScript. */
-        REACT_TYPESCRIPT("tsx", TypeDataHolder.CODE),
+        REACT_TYPESCRIPT("tsx", TypeDataHolder.TYPESCRIPT_SOURCE),
 
         /** React JavaScript file, used for React components with JavaScript. */
         REACT_JAVASCRIPT("jsx", TypeDataHolder.CODE),
-
-        /** ECMAScript Module, JavaScript module file. */
-        MODULE_JAVASCRIPT("mjs", TypeDataHolder.CODE),
 
         /** Embedded JavaScript templating file, used for HTML templates. */
         EJS("ejs", TypeDataHolder.CODE),
@@ -305,7 +464,7 @@ object FileUtils {
         NFEX("nfex", TypeDataHolder.CODE),
 
         /** Kotlin source file, used in Kotlin applications. */
-        KOTLIN("kt", TypeDataHolder.CODE),
+        KOTLIN("kt", TypeDataHolder.KOTLIN_SOURCE),
 
         /** Kotlin script file, used for scripting with Kotlin. */
         KOTLIN_SCRIPT("kts", TypeDataHolder.CODE),
@@ -335,7 +494,7 @@ object FileUtils {
         INC("inc", TypeDataHolder.CODE),
 
         /** Python source file, used in Python applications. */
-        PYTHON("py", TypeDataHolder.CODE),
+        PYTHON("py", TypeDataHolder.PYTHON_SOURCE),
 
         /** Ruby source file, used for Ruby programming. */
         RUBY("rb", TypeDataHolder.CODE),
@@ -347,7 +506,7 @@ object FileUtils {
         RUST("rs", TypeDataHolder.CODE),
 
         /** Lua script file, used for Lua scripting language. */
-        LUA("lua", TypeDataHolder.CODE),
+        LUA("lua", TypeDataHolder.LUA),
 
         /** PHP script file, used in server-side scripting. */
         PHP("php", TypeDataHolder.CODE),
@@ -648,13 +807,16 @@ object FileUtils {
         SVG("svg", TypeDataHolder.CREATION),
 
         /** HTML file, standard markup language for web pages. */
-        HTML("html", TypeDataHolder.CREATION),
+        HTML("html", TypeDataHolder.HTML_PREVIEWER),
 
         /** Alternative HTML file extension. */
-        HTM("htm", TypeDataHolder.CREATION),
+        HTM("htm", TypeDataHolder.HTML_PREVIEWER),
+
+        /** Alternative server-side include HTML file extension. */
+        SHTM("shtm", TypeDataHolder.HTML_PREVIEWER),
 
         /** Server-side include HTML file, used for dynamic webpages. */
-        SHTML("shtml", TypeDataHolder.CREATION),
+        SHTML("shtml", TypeDataHolder.HTML_PREVIEWER),
 
         /** MIME Encapsulation of Aggregate HTML documents. */
         HMTML("mhtml", TypeDataHolder.CREATION),
@@ -666,7 +828,10 @@ object FileUtils {
         HTA("hta", TypeDataHolder.CREATION),
 
         /** XHTML file, a more strict and XML-compatible HTML version. */
-        XHT("xht", TypeDataHolder.CREATION),
+        XHT("xht", TypeDataHolder.HTML_PREVIEWER),
+
+        /** XHTML file with the canonical long extension. */
+        XHTML("xhtml", TypeDataHolder.HTML_PREVIEWER),
 
         /** LaTeX file, used for high-quality typesetting. */
         LTX("ltx", TypeDataHolder.CREATION),
@@ -679,10 +844,37 @@ object FileUtils {
 
         /** Markdown file, used for simple document formatting. */
         MARKDOWN(
-            "md", TypeDataHolder.CREATION,
+            "md", TypeDataHolder.MARKDOWN_PREVIEWER,
             CandidateCriterion({ it.isMarkdownMDLike() }, 10),
             priority = 8,
         ),
+
+        /** Markdown file with the canonical long extension. */
+        MARKDOWN_LONG("markdown", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Markdown file using a common alternative extension. */
+        MDOWN("mdown", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Markdown file using a short alternative extension. */
+        MKD("mkd", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Markdown file using an alternative extension. */
+        MKDN("mkdn", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Markdown file using an alternative extension. */
+        MDWN("mdwn", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Markdown text file using a long extension. */
+        MDTEXT("mdtext", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Markdown text file using a compact extension. */
+        MDTXT("mdtxt", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** R Markdown document. */
+        R_MARKDOWN("rmd", TypeDataHolder.MARKDOWN_PREVIEWER),
+
+        /** Quarto Markdown document. */
+        QUARTO_MARKDOWN("qmd", TypeDataHolder.MARKDOWN_PREVIEWER),
 
         /** Browser configuration file. */
         BROWSER("browser", TypeDataHolder.CREATION),
@@ -906,8 +1098,11 @@ object FileUtils {
         /** Open XML Paper Specification, a newer version with open XML. */
         OXPS("oxps", TypeDataHolder.DOCUMENT),
 
-        /** Portable Document Format, widely used for documents that can be read across various systems. */
-        PDF("pdf", TypeDataHolder.DOCUMENT),
+        /** Portable Document Format, opened by the viewer of the 3-Paper PDF plugin (binary, not text-editable). */
+        PDF("pdf", TypeDataHolder.PDF_VIEWER),
+
+        /** Electronic Publication, the e-book container opened by the 3-Folio EPUB plugin (binary, not text-editable). */
+        EPUB("epub", TypeDataHolder.EPUB_READER),
 
         /** StarOffice Calc Spreadsheet, used before OpenOffice.org adoption. */
         SXC("sxc", TypeDataHolder.DOCUMENT),
@@ -1538,7 +1733,10 @@ object FileUtils {
         MPV4("mpv4", TypeDataHolder.VIDEO),
 
         /** MPEG Transport Stream video file, typically used by advanced videocams. */
-        MTS("mts", TypeDataHolder.VIDEO),
+        MTS(
+            "mts", TypeDataHolder.VIDEO,
+            CandidateCriterion({ it.isMpeg2TsLike() }, 100),
+        ),
 
         /** Ogg Media file, supports various codecs. */
         OGM("ogm", TypeDataHolder.VIDEO),
@@ -1573,10 +1771,7 @@ object FileUtils {
         /** MPEG-2 Transport Stream video file used in broadcasting. */
         MPEG2_TS(
             "ts", TypeDataHolder.VIDEO,
-            CandidateCriterion({ it.isMpeg2TsLike() }, 10),
-            CandidateCriterion({ it.isSizeGreaterThan(10, SizeUnit.MB) }, 1),
-            CandidateCriterion({ it.isSizeGreaterThan(100, SizeUnit.MB) }, 3),
-            CandidateCriterion({ it.isSizeGreaterThan(500, SizeUnit.MB) }, 5),
+            CandidateCriterion({ it.isMpeg2TsLike() }, 100),
         ),
 
         /** Generic video file format. */
@@ -1940,19 +2135,19 @@ object FileUtils {
         ),
 
         /** Comma-separated values, a simple spreadsheet format. */
-        CSV("csv", TypeDataHolder.DATA),
+        CSV("csv", TypeDataHolder.SHEET_VIEWER),
 
         /** Tab-separated values, similar to CSV but uses tabs. */
-        TSV("tsv", TypeDataHolder.DATA),
+        TSV("tsv", TypeDataHolder.SHEET_VIEWER),
 
         /** Microsoft Excel spreadsheet file format. */
-        XLS("xls", TypeDataHolder.DATA),
+        XLS("xls", TypeDataHolder.SHEET_VIEWER),
 
         /** Microsoft Excel Open XML spreadsheet format. */
-        XLSX("xlsx", TypeDataHolder.DATA),
+        XLSX("xlsx", TypeDataHolder.SHEET_VIEWER),
 
-        /** OpenDocument Spreadsheet format used in office suites. */
-        ODS("ods", TypeDataHolder.DATA),
+        /** OpenDocument Spreadsheet format used in office suites (viewer of 3-Tally Sheet 1.1.0, roadmap P7.5). */
+        ODS("ods", TypeDataHolder.SHEET_VIEWER),
 
         /** SQL file, commonly used for storing database queries. */
         SQL("sql", TypeDataHolder.DATA),
@@ -2015,7 +2210,7 @@ object FileUtils {
         XLSHTML("xlshtml", TypeDataHolder.DATA),
 
         /** Macro-enabled Excel spreadsheet. */
-        XLSM("xlsm", TypeDataHolder.DATA),
+        XLSM("xlsm", TypeDataHolder.SHEET_VIEWER),
 
         /** Excel template file. */
         XLT("xlt", TypeDataHolder.DATA),
@@ -2363,6 +2558,12 @@ object FileUtils {
 
         /** Android Split APKs, used for app bundles. */
         APKS("apks", TypeDataHolder.APK_EXT),
+
+        /** APKMirror split APK package. */
+        APKM("apkm", TypeDataHolder.APK_EXT),
+
+        /** Compressed Android package container. */
+        APKZ("apkz", TypeDataHolder.APK_EXT),
 
         /** Extended APK Package, includes additional resources. */
         XAPK("xapk", TypeDataHolder.APK_EXT),
@@ -2921,6 +3122,25 @@ object FileUtils {
         @JvmField
         val identity: Int = typeData.identity
 
+        @JvmField
+        val previewerType: PreviewerType? = typeData.previewerType
+
+        val viewerType: ViewerType?
+            get() = when (this) {
+                JPG, JPEG, PNG, GIF, BMP, WEBP, JFIF, JPE -> ViewerType.IMAGE
+
+                MP3, AAC, WAV, OGG, FLAC, OPUS, M4A, AMR, MKA, AC3,
+                M4B, M4R, MP1, MP2, MPGA, OGA, WAVE, AWB,
+                -> ViewerType.AUDIO
+
+                MP4, MPEG4, MPG4, AVI, MKV, MOV, FLV, WEBM, M4V,
+                THREE_GP, MPEG, THREE_G_TWO, THREE_GP_TWO, THREE_GPP,
+                F4V, M2T, M2TS, MTS, MPEG2_TS, MPG, MPE, VOB, QT,
+                -> ViewerType.VIDEO
+
+                else -> null
+            }
+
         fun isExecutable() = identity and IDENTITY_EXECUTABLE != 0
 
         fun isInstallable() = identity and IDENTITY_INSTALLABLE != 0
@@ -2931,7 +3151,20 @@ object FileUtils {
 
         fun isMediaMenu() = identity and IDENTITY_MEDIA_MENU != 0
 
+        fun isImageFile() = typeData === TypeDataHolder.PICTURE
+
+        fun isVideoFile() =
+            typeData === TypeDataHolder.VIDEO || typeData === TypeDataHolder.VIDEO_PLAYLIST
+
+        fun isImageViewable() = viewerType == ViewerType.IMAGE
+
+        fun isAudioPlayable() = viewerType == ViewerType.AUDIO
+
+        fun isVideoPlayable() = viewerType == ViewerType.VIDEO
+
         fun isMediaPlayable() = identity and IDENTITY_MEDIA_PLAYABLE != 0
+
+        fun isPreviewable() = identity and IDENTITY_PREVIEWABLE != 0 && previewerType != null
 
         @Suppress("ArrayInDataClass")
         data class Icon(
@@ -2952,6 +3185,7 @@ object FileUtils {
             const val IDENTITY_EXTERNAL_EDITABLE = 0x08
             const val IDENTITY_MEDIA_MENU = 0x10
             const val IDENTITY_MEDIA_PLAYABLE = 0x20
+            const val IDENTITY_PREVIEWABLE = 0x40
 
             @JvmStatic
             fun determineBy(file: File): TYPE {
@@ -3025,17 +3259,40 @@ object FileUtils {
 
     @JvmStatic
     fun File.isMpeg2TsLike(): Boolean {
-        val magicByte = 0x47.toByte()
-        val tsPacketSize = 188
         return runCatching {
             this@isMpeg2TsLike.inputStream().use { inputStream ->
-                val buffer = ByteArray(tsPacketSize)
-                when (inputStream.read(buffer)) {
-                    tsPacketSize -> buffer[0] == magicByte
-                    else -> false
+                val buffer = ByteArray(MPEG2_TS_PROBE_BYTES)
+                var byteCount = 0
+                while (byteCount < buffer.size) {
+                    val read = inputStream.read(buffer, byteCount, buffer.size - byteCount)
+                    if (read <= 0) break
+                    byteCount += read
+                }
+                MPEG2_TS_PACKET_SIZES.any { packetSize ->
+                    hasMpeg2TsPacketCadence(buffer, byteCount, packetSize)
                 }
             }
         }.getOrElse { false }
+    }
+
+    private fun hasMpeg2TsPacketCadence(
+        bytes: ByteArray,
+        byteCount: Int,
+        packetSize: Int,
+    ): Boolean {
+        val requiredSpan = (MPEG2_TS_MIN_PACKETS - 1) * packetSize + MPEG2_TS_HEADER_BYTES
+        val lastStart = minOf(
+            byteCount - requiredSpan,
+            MPEG2_TS_MAX_LEADING_BYTES,
+        )
+        if (lastStart < 0) return false
+        return (0..lastStart).any { start ->
+            (0 until MPEG2_TS_MIN_PACKETS).all { packetIndex ->
+                val offset = start + packetIndex * packetSize
+                bytes[offset] == MPEG2_TS_SYNC_BYTE &&
+                    ((bytes[offset + 3].toInt() ushr 4) and 0x03) != 0
+            }
+        }
     }
 
     @JvmStatic
@@ -3379,7 +3636,25 @@ object FileUtils {
         val excludeFontPadding: Boolean = false,
     )
 
-    data class TypeData(val iconData: IconData, @JvmField val identity: Int = 0x0)
+    enum class PreviewerType {
+        MARKDOWN,
+        HTML,
+        EPUB,
+        SHEET,
+        PDF,
+    }
+
+    enum class ViewerType {
+        IMAGE,
+        AUDIO,
+        VIDEO,
+    }
+
+    data class TypeData(
+        val iconData: IconData,
+        @JvmField val identity: Int = 0x0,
+        @JvmField val previewerType: PreviewerType? = null,
+    )
 
     /**
      * Represents a criterion used to evaluate files with a specific weight.

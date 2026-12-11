@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import org.autojs.autojs.external.fileprovider.AppFileProvider;
 import org.autojs.autojs.model.script.ScriptFile;
+import org.autojs.autojs.script.PythonScriptSource;
 import org.autojs.autojs.runtime.api.Mime;
 import org.autojs.autojs.util.FileUtils;
 import org.autojs.autojs.util.IntentUtils;
@@ -51,6 +52,9 @@ public interface ExplorerItem {
     ScriptFile toScriptFile();
 
     default boolean isExecutable() {
+        if (getType() == FileUtils.TYPE.PYTHON) {
+            return PythonScriptSource.isPreviewEnabled();
+        }
         return getType().isExecutable();
     }
 
@@ -66,6 +70,18 @@ public interface ExplorerItem {
         return getType().isExternalEditable();
     }
 
+    default boolean isImageViewable() {
+        return getType().isImageViewable();
+    }
+
+    default boolean isAudioPlayable() {
+        return getType().isAudioPlayable();
+    }
+
+    default boolean isVideoPlayable() {
+        return getType().isVideoPlayable();
+    }
+
     default boolean isMediaPlayable() {
         return getType().isMediaPlayable();
     }
@@ -74,12 +90,8 @@ public interface ExplorerItem {
         return getType().isMediaMenu();
     }
 
-    default boolean install(@NotNull View view) {
-        return IntentUtils.installApk(view.getContext(), getPath(), AppFileProvider.AUTHORITY, new SnackExceptionHolder(view));
-    }
-
-    default boolean install(Context context) {
-        return IntentUtils.installApk(context, getPath(), AppFileProvider.AUTHORITY, new ToastExceptionHolder(context));
+    default boolean isPreviewable() {
+        return getType().isPreviewable();
     }
 
     default boolean play(@NotNull View view) {

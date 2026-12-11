@@ -4,17 +4,18 @@ package org.autojs.autojs.core.accessibility
 
 import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
-import android.graphics.Bitmap
+import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.annotation.RequiresApi
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.autojs.autojs.annotation.ScriptInterface
+import org.autojs.autojs.core.accessibility.event.A11yEvent
+import org.autojs.autojs.core.accessibility.event.A11yEventBus
 import org.autojs.autojs.core.automator.AccessibilityEventWrapper
 import org.autojs.autojs.core.automator.GlobalActionAutomator
 import org.autojs.autojs.core.automator.UiObject
@@ -26,11 +27,10 @@ import org.autojs.autojs.runtime.ScriptRuntime
 import org.autojs.autojs.runtime.accessibility.AccessibilityConfig
 import org.autojs.autojs.runtime.api.ScreenMetrics
 import org.autojs.autojs.runtime.api.ScriptPromiseAdapter
-import org.autojs.autojs.runtime.api.augment.global.Global
+import org.autojs.autojs.runtime.api.modules.global.Global
 import org.autojs.autojs.util.DeveloperUtils
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
-import android.accessibilityservice.AccessibilityService as AndroidAccessibilityService
 
 /**
  * Created by Stardust on Apr 2, 2017.
@@ -40,19 +40,26 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
 
     private val mA11yEventOwnerId: String = scriptRuntime.ownerId
 
-    private val mGlobalActionAutomatorRaw by lazy {
-        GlobalActionAutomator(scriptRuntime.uiHandler.applicationContext, Handler(scriptRuntime.loopers.servantLooper)) {
-            ensureService()
-            accessibilityBridge.service!!
-        }
-    }
-
     private val mGlobalActionAutomator by lazy {
-        mGlobalActionAutomatorRaw
+        createGlobalActionAutomator(handler = null)
     }
 
-    private val mGlobalActionAutomatorForGesture by lazy {
-        mGlobalActionAutomatorRaw.apply { setScreenMetrics(mScreenMetrics) }
+    private val mGlobalActionAutomatorForGestureRaw by lazy {
+        createGlobalActionAutomator(Handler(scriptRuntime.loopers.servantLooper))
+    }
+
+    private val mGlobalActionAutomatorForGesture
+        get() = mGlobalActionAutomatorForGestureRaw.apply { setScreenMetrics(mScreenMetrics) }
+
+    // Device-pixel taps for UiObject.clickBounds(): the script's servant Looper, but no
+    // ScreenMetrics, as node bounds are device pixels already.
+    // zh-CN: 供 UiObject.clickBounds() 使用的设备像素点按: 走脚本的 servant Looper, 但不带 ScreenMetrics, 因为节点边界已是设备像素.
+    private val mGlobalActionAutomatorForDevicePixels by lazy {
+        createGlobalActionAutomator(Handler(scriptRuntime.loopers.servantLooper))
+    }
+
+    init {
+        accessibilityBridge.tap = AccessibilityBridge.Tap { x, y -> mGlobalActionAutomatorForDevicePixels.click(x, y) }
     }
 
     private val isRunningPackageSelf
@@ -62,6 +69,12 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
     private val mScriptRuntime = WeakReference(scriptRuntime)
 
     private var mPromiseAdapter: ScriptPromiseAdapter? = null
+
+    private fun createGlobalActionAutomator(handler: Handler?) =
+        GlobalActionAutomator(scriptRuntime.uiHandler.applicationContext, handler) {
+            ensureService()
+            accessibilityBridge.service
+        }
 
     @ScriptInterface
     fun text(text: String, i: Int) = ActionTarget.TextActionTarget(text, i)
@@ -142,6 +155,31 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
     fun headsethook() = mGlobalActionAutomator.headsethook()
 
     @ScriptInterface
+    fun switchToInputMethod(packageName: String): Boolean {
+        ScriptRuntime.requiresApi(Build.VERSION_CODES.R)
+        val inputMethodManager = ScriptRuntime.applicationContext
+            .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        val inputMethod = inputMethodManager.enabledInputMethodList
+            .firstOrNull { it.packageName == packageName }
+            ?: return false
+        return switchToInputMethodWithId(inputMethod.id)
+    }
+
+    @ScriptInterface
+    fun switchToInputMethodWithId(inputMethodId: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // Preserve the standard script-facing version error before accessing the service.
+            ScriptRuntime.requiresApi(Build.VERSION_CODES.R)
+            return false
+        }
+        ensureService()
+        return accessibilityBridge.service
+            ?.softKeyboardController
+            ?.switchToInputMethod(inputMethodId)
+            ?: false
+    }
+
+    @ScriptInterface
     fun accessibilityButton() = mGlobalActionAutomator.accessibilityButton()
 
     @ScriptInterface
@@ -185,8 +223,11 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
     @ScriptInterface
     fun paste(target: ActionTarget) = performAction(target.createAction(AccessibilityNodeInfo.ACTION_PASTE))
 
+    // "Running" means enabled in system settings with an instance bound in this process, the same
+    // notion as auto.isRunning() and the drawer switch; it used to check the instance alone (D5).
+    // zh-CN: "运行中" 指系统设置中已启用且进程内已绑定实例, 与 auto.isRunning() 及抽屉开关一致; 原先只检查实例 (D5).
     @ScriptInterface
-    fun isServiceRunning() = AccessibilityService.hasInstance()
+    fun isServiceRunning() = AccessibilityTool.controller.isRunning()
 
     @ScriptInterface
     fun ensureService() = accessibilityBridge.ensureServiceStarted()
@@ -199,20 +240,24 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
     // TODO by SuperMonster003 on Jul 12, 2023.
     //  ! Ref to Auto.js Pro.
     //  ! zh-CN: 参考 Auto.js Pro.
-    fun registerEvent(eventName: String, callback: AccessibilityEventCallback?) {
+    /**
+     * Registers (or with a null [callback] removes) this script's callback for [eventName]; one slot
+     * per event type and script. The subscription lives on the process-wide
+     * [AccessibilityService.eventBus], so it also survives a service restart. [options] optionally
+     * thins out repeated events (`distinct` / `debounce` of `auto.registerEvent`).
+     * zh-CN: 注册 (或以 null [callback] 移除) 本脚本对 [eventName] 的回调; 每种事件类型每个脚本一个槽.
+     * 订阅位于进程级的 [AccessibilityService.eventBus], 因此服务重启后依然存在. [options] 可选地稀释重复事件
+     * (`auto.registerEvent` 的 `distinct` / `debounce`).
+     */
+    @JvmOverloads
+    fun registerEvent(eventName: String, callback: AccessibilityEventCallback?, options: A11yEventBus.Options<A11yEvent> = A11yEventBus.Options()) {
         ensureService()
-        val service = AccessibilityService.instance ?: return
-
-        if (callback == null) {
-            service.removeAccessibilityEventCallback(mA11yEventOwnerId, eventName)
-            return
-        }
-        service.addAccessibilityEventCallback(mA11yEventOwnerId, eventName, callback)
+        AccessibilityService.addAccessibilityEventCallback(mA11yEventOwnerId, eventName, callback, options)
     }
 
     // @Created by 抠脚本人 on Jul 10, 2023.
     fun removeEvent(eventName: String) {
-        AccessibilityService.instance?.removeAccessibilityEventCallback(mA11yEventOwnerId, eventName)
+        AccessibilityService.removeAccessibilityEventCallback(mA11yEventOwnerId, eventName)
     }
 
     /**
@@ -221,7 +266,7 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
      * zh-CN: 脚本退出时调用, 只清理由当前脚本注册的无障碍事件监听.
      */
     fun removeAllEventsForThisRuntime() {
-        AccessibilityService.instance?.removeAllAccessibilityEventCallbacks(mA11yEventOwnerId)
+        AccessibilityService.removeAllAccessibilityEventCallbacks(mA11yEventOwnerId)
     }
 
     private fun performAction(simpleAction: SimpleAction): Boolean {
@@ -229,7 +274,7 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
         if (AccessibilityConfig.isUnintendedGuardEnabled() && isRunningPackageSelf) {
             return false
         }
-        return accessibilityBridge.windowRoots().filterNotNull().let { roots ->
+        return accessibilityBridge.windowRoots().let { roots ->
             roots.isNotEmpty() && roots.map { root -> simpleAction.perform(UiObject.createRoot(root)) }.all { it /* == true */ }
         }
     }
@@ -243,42 +288,24 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
         ScriptRuntime.requiresApi(Build.VERSION_CODES.R)
         ensureService()
 
+        // A capture already in flight is shared by concurrent callers through the same promise.
+        // zh-CN: 已在进行的截图经同一个 promise 与并发调用方共享.
         val promiseAdapter = mPromiseAdapter ?: ScriptPromiseAdapter().also { mPromiseAdapter = it }
-        val service = accessibilityBridge.service!!
-        val executor = service.mainExecutor
-        val callback = object : AndroidAccessibilityService.TakeScreenshotCallback {
-            override fun onSuccess(screenshot: AndroidAccessibilityService.ScreenshotResult) {
-                Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)?.let { hardwareBuffer ->
-                    // @Hint by SuperMonster003 on Jun 9, 2023.
-                    //  ! To avoid the exception as below.
-                    //  # java.lang.IllegalStateException: unable to getPixel(), pixel access is not supported on Config#HARDWARE bitmaps.
-                    //  ! Reference: https://stackoverflow.com/questions/60462841/.
-                    //  ! zh-CN:
-                    //  ! 用于避免以下异常发生.
-                    //  # java.lang.IllegalStateException: 无法调用 getPixel(), Config#HARDWARE 位图不支持像素访问.
-                    //  ! 参阅: https://stackoverflow.com/questions/60462841/.
-                    val bitmap = hardwareBuffer.copy(Bitmap.Config.ARGB_8888, true)
-
-                    hardwareBuffer.recycle()
-                    promiseAdapter.resolve(ImageWrapper.ofBitmap(scriptRuntime, bitmap))
-                }
-                mPromiseAdapter = null
-            }
-
-            override fun onFailure(errorCode: Int) {
-                if (errorCode == AndroidAccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        captureScreen()
-                    }, 50)
-                } else {
-                    Log.w(TAG, "onFailure: $errorCode")
+        val service = accessibilityBridge.service ?: run {
+            promiseAdapter.resolve(null)
+            mPromiseAdapter = null
+            return promiseAdapter
+        }
+        A11yScreenshotter(service).takeWithRetry { result ->
+            when (result) {
+                is A11yScreenshotter.Result.Success -> promiseAdapter.resolve(ImageWrapper.ofBitmap(scriptRuntime, result.bitmap))
+                is A11yScreenshotter.Result.Failure -> {
+                    Log.w(TAG, "captureScreen failed: ${result.errorCode}")
                     promiseAdapter.resolve(null)
                 }
             }
+            mPromiseAdapter = null
         }
-
-        service.takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
-
         return promiseAdapter
     }
 
@@ -292,6 +319,11 @@ class SimpleActionAutomator(private val accessibilityBridge: AccessibilityBridge
          */
         interface AccessibilityEventCallback {
             fun onAccessibilityEvent(event: AccessibilityEventWrapper)
+        }
+
+        /** The `distinct` key function of `auto.registerEvent` options (a JS function adapted to this interface). zh-CN: `auto.registerEvent` 选项中的 `distinct` 键函数 (JS 函数适配为本接口). */
+        interface EventKeyFunction {
+            fun keyOf(event: AccessibilityEventWrapper): Any?
         }
 
     }

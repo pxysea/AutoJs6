@@ -26,10 +26,9 @@ import kotlinx.coroutines.withContext
 import org.autojs.autojs.annotation.ReservedForCompatibility
 import org.autojs.autojs.app.GlobalAppContext
 import org.autojs.autojs.event.BackCompat
-import org.autojs.autojs.theme.ThemeColorHelper
 import org.autojs.autojs.theme.ThemeColorManager
+import org.autojs.autojs.theme.dialog.DialogWidgetColors
 import org.autojs.autojs.theme.preference.LongClickablePreferenceLike
-import org.autojs.autojs.ui.explorer.ExplorerView
 import org.autojs.autojs.util.ViewUtils.setLinesEllipsizedIndividually
 import org.autojs.autojs6.R
 import java.util.Locale
@@ -125,7 +124,7 @@ object DialogUtils {
         ThreadUtils.runOnMain {
             // Prevent duplicated show.
             // zh-CN: 防止重复 show().
-            if (dialog.isShowing) return@runOnMain
+            if (isDialogActuallyVisible(dialog)) return@runOnMain
 
             val context = dialog.context
 
@@ -216,6 +215,12 @@ object DialogUtils {
         }
 
         return dialog
+    }
+
+    private fun isDialogActuallyVisible(dialog: MaterialDialog): Boolean {
+        if (!dialog.isShowing) return false
+        val decorView = dialog.window?.decorView ?: return true
+        return decorView.visibility == View.VISIBLE
     }
 
     /**
@@ -396,12 +401,12 @@ object DialogUtils {
 
     @JvmStatic
     fun MaterialDialog.Builder.choiceWidgetThemeColor() = also {
-        it.choiceWidgetColor(ThemeColorHelper.getThemeColorStateList(context))
+        it.choiceWidgetColors(DialogWidgetColors.CHOICE_COLORS)
     }
 
     @JvmStatic
     fun MaterialDialog.Builder.widgetThemeColor() = also {
-        it.widgetColor(ThemeColorHelper.getThemeColorStateList(context))
+        it.widgetColors(DialogWidgetColors.CHOICE_COLORS)
     }
 
     @JvmStatic
@@ -413,47 +418,19 @@ object DialogUtils {
         return context is Activity || (context is ContextWrapper && isActivityContext(context.baseContext))
     }
 
-    fun toggleContentViewByItems(dialog: MaterialDialog) {
+    @JvmStatic
+    fun MaterialDialog.toggleContentViewByItems() {
+        val dialog = this
         dialog.contentView?.visibility = when {
             dialog.items.isNullOrEmpty() -> View.VISIBLE
             else -> View.GONE
         }
     }
 
-    fun toggleActionButtonAbilityByItems(dialog: MaterialDialog, actionButton: DialogAction) {
-        dialog.getActionButton(actionButton)?.isEnabled = !dialog.items.isNullOrEmpty()
-    }
-
     @JvmStatic
-    fun adaptToExplorer(dialog: MaterialDialog, explorerView: ExplorerView): MaterialDialog {
-        val time = object {
-            var lastPressed = 0L
-            val minPressInterval = 1000L
-        }
-
-        return BackCompat.installDialogBackHandler(
-            dialog = dialog,
-            // Overlay dialog priority is inferred automatically by context.
-            // zh-CN: Overlay/普通对话框优先级由 context 自动推断.
-            priority = BackCompat.inferDialogPriority(dialog),
-            // Always consumes the event, so the fallback will never be reached.
-            // zh-CN: 事件总是会消费, fallback 实际永不可达.
-            fallback = BackCompat.Fallback.NOOP,
-            legacyKeyListener = true,
-        ) { di ->
-            if (explorerView.canGoBack()) {
-                explorerView.goBack()
-                return@installDialogBackHandler true
-            }
-            val now = System.currentTimeMillis()
-            if (now - time.lastPressed >= time.minPressInterval) {
-                time.lastPressed = now
-                ViewUtils.showSnack(explorerView, R.string.text_press_again_to_dismiss_dialog)
-                return@installDialogBackHandler true
-            }
-            di.dismiss()
-            return@installDialogBackHandler true
-        }
+    fun MaterialDialog.toggleActionButtonAbilityByItems(actionButton: DialogAction) {
+        val dialog = this
+        dialog.getActionButton(actionButton)?.isEnabled = !dialog.items.isNullOrEmpty()
     }
 
     fun applyLongClickability(preference: LongClickablePreferenceLike, holder: PreferenceViewHolder) {
@@ -588,7 +565,8 @@ object DialogUtils {
     fun MaterialDialog.applyProgressThemeColorTintLists(): MaterialDialog = also {
         val progressBar = progressBar ?: return@also
 
-        val fgColor = ColorUtils.adjustColorForContrast(context.getColor(R.color.dialog_progress_gray_background_tint), ThemeColorManager.colorPrimary, 2.3)
+        val onGray = ColorUtils.adjustColorForContrast(context.getColor(R.color.dialog_progress_gray_background_tint), ThemeColorManager.colorPrimary, 2.3)
+        val fgColor = DialogWidgetColors.backgroundAround(progressBar)?.let { DialogWidgetColors.controlColor(it, onGray) } ?: onGray
         val bgColor = ColorUtils.applyAlpha(fgColor, 0.2)
 
         progressBar.setProgressTintList(ColorStateList.valueOf(fgColor))
@@ -782,6 +760,20 @@ object DialogUtils {
                     /* Ignored. */
                 }
             }, delay)
+        }
+
+        /** Closes a failed attempt before its replacement interaction dialog is shown. */
+        fun dismissImmediately() {
+            closed.set(true)
+            val dialog = dialogRef.get() ?: return
+            val dismiss = {
+                try {
+                    if (dialog.isShowing) dialog.dismiss()
+                } catch (_: Throwable) {
+                    /* Ignored. */
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) dismiss() else GlobalAppContext.post { dismiss() }
         }
     }
 

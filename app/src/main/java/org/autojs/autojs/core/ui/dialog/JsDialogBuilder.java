@@ -9,11 +9,10 @@ import com.afollestad.materialdialogs.MaterialDialog;
 import com.afollestad.materialdialogs.Theme;
 import org.autojs.autojs.core.eventloop.EventEmitter;
 import org.autojs.autojs.core.looper.Loopers;
-import org.autojs.autojs.core.looper.Timer;
 import org.autojs.autojs.runtime.ScriptRuntime;
 import org.autojs.autojs.tool.UiHandler;
 import org.jetbrains.annotations.NotNull;
-import org.mozilla.javascript.BaseFunction;
+import org.mozilla.javascript.Callable;
 
 /**
  * Created by Stardust on Apr 17, 2018.
@@ -23,18 +22,15 @@ public class JsDialogBuilder extends MaterialDialog.Builder {
 
     private final EventEmitter mEmitter;
     private final UiHandler mUiHandler;
-    private volatile Timer mTimer;
     private final Loopers mLoopers;
-    private final ScriptRuntime mRuntime;
+    private final DialogWaitTokenStore mWaitTokenStore = new DialogWaitTokenStore();
     private JsDialog mDialog;
-    private volatile int mWaitId = -1;
 
     @Nullable
     public Object thread;
 
     public JsDialogBuilder(Context context, ScriptRuntime scriptRuntime) {
         super(context);
-        mRuntime = scriptRuntime;
         mLoopers = scriptRuntime.loopers;
         mEmitter = new EventEmitter(scriptRuntime.bridges);
         mUiHandler = scriptRuntime.getUiHandler();
@@ -63,16 +59,40 @@ public class JsDialogBuilder extends MaterialDialog.Builder {
                 }
             }
         });
-        dismissListener(dialog -> {
-            mTimer.postDelayed(() -> mLoopers.doNotWaitWhenIdle(mWaitId), 0);
-            emit("dismiss", dialog);
-        });
+        dismissListener(dialog -> onDismiss(mWaitTokenStore.detach(), dialog, null));
         cancelListener(dialog -> emit("cancel", dialog));
     }
 
+    @Deprecated
     public void onShowCalled() {
-        mTimer = mRuntime.timers.getTimerForCurrentThread();
-        mWaitId = mLoopers.waitWhenIdle();
+        onShowStarting(onShowRequested());
+    }
+
+    Loopers.WaitToken onShowRequested() {
+        return mLoopers.waitWhenIdleToken$app();
+    }
+
+    void onShowStarting(Loopers.WaitToken waitToken) {
+        mWaitTokenStore.replace(waitToken);
+    }
+
+    void onShowFailed(Loopers.WaitToken waitToken) {
+        mWaitTokenStore.release(waitToken);
+    }
+
+    void onDismiss(@Nullable Loopers.WaitToken waitToken, Object dialog, @Nullable Runnable userCallback) {
+        if (waitToken != null) {
+            mWaitTokenStore.detach(waitToken);
+        }
+        DialogDismissDispatcher.dispatch(
+            () -> emit("dismiss", dialog),
+            userCallback,
+            () -> {
+                if (waitToken != null) {
+                    waitToken.release();
+                }
+            }
+        );
     }
 
     public JsDialog getDialog() {
@@ -89,17 +109,17 @@ public class JsDialogBuilder extends MaterialDialog.Builder {
         return mDialog = new JsDialog(this, mEmitter, mUiHandler);
     }
 
-    public JsDialogBuilder once(String eventName, BaseFunction listener) {
+    public JsDialogBuilder once(String eventName, Callable listener) {
         mEmitter.once(eventName, listener);
         return this;
     }
 
-    public JsDialogBuilder on(String eventName, BaseFunction listener) {
+    public JsDialogBuilder on(String eventName, Callable listener) {
         mEmitter.on(eventName, listener);
         return this;
     }
 
-    public JsDialogBuilder addListener(String eventName, BaseFunction listener) {
+    public JsDialogBuilder addListener(String eventName, Callable listener) {
         mEmitter.addListener(eventName, listener);
         return this;
     }
@@ -120,12 +140,12 @@ public class JsDialogBuilder extends MaterialDialog.Builder {
         return mEmitter.listeners(eventName);
     }
 
-    public JsDialogBuilder prependListener(String eventName, BaseFunction listener) {
+    public JsDialogBuilder prependListener(String eventName, Callable listener) {
         mEmitter.prependListener(eventName, listener);
         return this;
     }
 
-    public JsDialogBuilder prependOnceListener(String eventName, BaseFunction listener) {
+    public JsDialogBuilder prependOnceListener(String eventName, Callable listener) {
         mEmitter.prependOnceListener(eventName, listener);
         return this;
     }
@@ -140,7 +160,7 @@ public class JsDialogBuilder extends MaterialDialog.Builder {
         return this;
     }
 
-    public JsDialogBuilder removeListener(String eventName, BaseFunction listener) {
+    public JsDialogBuilder removeListener(String eventName, Callable listener) {
         mEmitter.removeListener(eventName, listener);
         return this;
     }
